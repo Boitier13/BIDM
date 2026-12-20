@@ -52,6 +52,18 @@ async function getTargets() {
   return response.json();
 }
 
+async function waitForWorker(message) {
+  try {
+    return await waitFor(async () => {
+      const targets = await getTargets();
+      return targets.find(target => target.type === 'service_worker' && target.url === `chrome-extension://${testExtensionId}/background.js`);
+    }, 30000, message);
+  } catch (error) {
+    const targets = await getTargets().catch(targetError => [{ error: targetError.message }]);
+    throw new Error(`${error.message} Target snapshot: ${JSON.stringify(targets.map(({ type, url, title }) => ({ type, url, title })))}. Expected extension ID: ${testExtensionId}.`);
+  }
+}
+
 async function terminateEdge() {
   if (!edge || edge.exitCode !== null) return;
   spawnSync('taskkill.exe', ['/PID', String(edge.pid), '/T', '/F'], { encoding: 'utf8' });
@@ -91,10 +103,7 @@ try {
   }, 30000, 'Edge did not publish its DevTools port.');
   devToolsPort = activePort;
 
-  let worker = await waitFor(async () => {
-    const targets = await getTargets();
-    return targets.find(target => target.type === 'service_worker' && target.url === `chrome-extension://${testExtensionId}/background.js`);
-  }, 30000, 'The unpacked Edge extension service worker did not start.');
+  let worker = await waitForWorker(`The unpacked ${browserKind} extension service worker did not start.`);
   const extensionId = testExtensionId;
   assert.equal(new URL(worker.url).hostname, extensionId, 'Edge loaded the isolated BDM extension copy.');
   assert.match(extensionId, /^[a-p]{32}$/, `Edge reported an extension ID: ${extensionId}`);
@@ -134,10 +143,7 @@ try {
     const port = Number(text.split(/\r?\n/, 1)[0]);
     return Number.isInteger(port) && port > 0 ? port : null;
   }, 30000, 'Edge did not republish its DevTools port after the Native Messaging host was registered.');
-  worker = await waitFor(async () => {
-    const targets = await getTargets();
-    return targets.find(target => target.type === 'service_worker' && target.url === `chrome-extension://${testExtensionId}/background.js`);
-  }, 30000, 'The Edge extension service worker did not restart after Native Messaging host registration.');
+  worker = await waitForWorker(`The ${browserKind} extension service worker did not restart after Native Messaging host registration.`);
   assert.equal(new URL(worker.url).hostname, extensionId, 'Edge kept the same extension ID after the restart.');
 
   const versionResponse = await fetch(`http://127.0.0.1:${devToolsPort}/json/version`);
