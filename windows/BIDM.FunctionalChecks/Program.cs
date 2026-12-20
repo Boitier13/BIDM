@@ -480,10 +480,11 @@ internal static class Program
                     selectedTorrent = service.Items.FirstOrDefault(item => item.EngineId is not null && !existingGids.Contains(item.EngineId));
                     if (selectedTorrent?.Status == "Erreur")
                         throw new InvalidOperationException($"aria2 reported a selected-file torrent error: {selectedTorrent.ErrorMessage}");
-                    if (File.Exists(selectedPath)) break;
+                    if (selectedTorrent is { Progress: 100 } && File.Exists(selectedPath) && new FileInfo(selectedPath).Length == selectedBytes.Length) break;
                     await Task.Delay(150);
                 }
-                Assert(File.Exists(selectedPath), $"aria2 downloaded the selected second file from the torrent: {selectedPath}");
+                Assert(selectedTorrent is { Progress: 100 } && File.Exists(selectedPath) && new FileInfo(selectedPath).Length == selectedBytes.Length,
+                    $"aria2 completed the selected second torrent file; item={selectedTorrent?.Status}/{selectedTorrent?.Progress}, path={selectedPath}");
                 Assert(selectedTorrent is not null, "aria2 exposes the selected multi-file torrent in its live queue");
                 await service.RemoveAsync(selectedTorrent!); // Stop seeding before reading; aria2 may keep the completed file handle open.
                 byte[]? selectedContent = null;
