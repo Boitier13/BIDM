@@ -317,11 +317,11 @@ public sealed class Aria2ProcessHost : IAsyncDisposable
             throw new ArgumentOutOfRangeException(nameof(options), "Le délai de démarrage aria2 doit être compris entre 3 et 60 secondes.");
         if (options.GlobalSpeedLimitBytesPerSecond < 0)
             throw new ArgumentOutOfRangeException(nameof(options), "La limite de débit ne peut pas être négative.");
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(localAppData))
+        var profileRoot = BdmSettings.LocalDataDirectory;
+        if (string.IsNullOrWhiteSpace(profileRoot))
             throw new InvalidOperationException("Le dossier de données local Windows est introuvable.");
         var runtimeDirectory = Path.GetFullPath(options.RuntimeDirectory);
-        var protectedRoot = Path.GetFullPath(Path.Combine(localAppData, "BDM")) + Path.DirectorySeparatorChar;
+        var protectedRoot = Path.GetFullPath(Path.Combine(profileRoot, "BDM")) + Path.DirectorySeparatorChar;
         if (!runtimeDirectory.StartsWith(protectedRoot, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Le fichier RPC temporaire doit rester dans le profil local BDM de l’utilisateur.", nameof(options));
         return options with
