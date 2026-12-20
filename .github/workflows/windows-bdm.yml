@@ -32,9 +32,28 @@ jobs:
         shell: pwsh
         run: .\windows\verify-bidm.ps1 -Configuration Release
 
-      - name: Run application-core functional checks
+      - name: Fetch pinned aria2 runtime for an end-to-end transfer check
         shell: pwsh
-        run: dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "aria2-1.37.0-win-64bit-build1.zip"
+          $url = "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne "67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288") { throw "Pinned aria2 archive hash mismatch: $actualHash" }
+          $runtime = Join-Path $env:RUNNER_TEMP "aria2-runtime"
+          Expand-Archive -LiteralPath $archive -DestinationPath $runtime -Force
+          $aria2 = Get-ChildItem $runtime -Filter "aria2c.exe" -Recurse -File | Select-Object -First 1
+          if (-not $aria2) { throw "aria2c.exe was not present in the verified archive." }
+          $version = (& $aria2.FullName --version 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw "The downloaded aria2 binary did not start." }
+          foreach ($feature in @("HTTPS", "BitTorrent", "Metalink")) {
+            if ($version -notmatch [regex]::Escape($feature)) { throw "aria2 runtime is missing required feature: $feature" }
+          }
+          "ARIA2_PATH=$($aria2.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Run application-core and real-transfer functional checks
+        shell: pwsh
+        run: dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release --runtime win-x64 -- --aria2-path "$env:ARIA2_PATH"
 
       - name: Diagnose WinUI XAML compiler failure
         if: steps.compile.outcome == 'failure'

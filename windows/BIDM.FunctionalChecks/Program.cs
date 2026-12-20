@@ -10,7 +10,7 @@ internal static class Program
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
-    private static async Task<int> Main()
+    private static async Task<int> Main(string[] args)
     {
         try
         {
@@ -18,6 +18,11 @@ internal static class Program
             await TestSettingsRoundTripAsync();
             await TestRpcClientAsync();
             await TestBrowserPipeAsync();
+            var aria2Path = ReadArgument(args, "--aria2-path");
+            if (!string.IsNullOrWhiteSpace(aria2Path))
+                await TestRealAria2DownloadAsync(aria2Path);
+            else
+                Console.WriteLine("Real aria2 transfer skipped (no --aria2-path supplied).");
             Console.WriteLine("All BDM functional checks passed.");
             return 0;
         }
@@ -148,6 +153,77 @@ internal static class Program
         }
     }
 
+    private static async Task TestRealAria2DownloadAsync(string aria2Path)
+    {
+        aria2Path = Path.GetFullPath(aria2Path);
+        Assert(File.Exists(aria2Path), $"aria2 executable exists: {aria2Path}");
+        var root = Path.Combine(Path.GetTempPath(), "BDM.FunctionalChecks", Guid.NewGuid().ToString("N"));
+        var downloadDirectory = Path.Combine(root, "downloads");
+        var runtimeDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BDM", "functional-checks", Guid.NewGuid().ToString("N"));
+        var expected = new byte[192 * 1024];
+        new Random(1729).NextBytes(expected);
+        await using var httpServer = new LocalFileServer(expected);
+        var service = new Aria2DownloadService(settings => new Aria2ProcessOptions
+        {
+            ExecutablePath = aria2Path,
+            RuntimeDirectory = runtimeDirectory,
+            SessionFilePath = Path.Combine(runtimeDirectory, "aria2.session"),
+            DownloadDirectory = settings.DownloadDirectory,
+            MaxConcurrentDownloads = settings.MaxConcurrentDownloads,
+            GlobalSpeedLimitBytesPerSecond = settings.GlobalSpeedLimitBytesPerSecond,
+        });
+
+        try
+        {
+            await service.InitializeAsync(new BdmSettings
+            {
+                DownloadDirectory = downloadDirectory,
+                MaxConcurrentDownloads = 2,
+            });
+            await service.RestoreSessionAsync();
+            await service.AddUriAsync(httpServer.Url, downloadDirectory, new DownloadOptions(), startPaused: false);
+
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            DownloadItem? item = null;
+            while (DateTime.UtcNow < deadline)
+            {
+                await service.RefreshAsync();
+                item = service.Items.SingleOrDefault();
+                if (item?.Status == "Terminé") break;
+                if (item?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a download error: {item.ErrorMessage}");
+                await Task.Delay(200);
+            }
+
+            Assert(item?.Status == "Terminé", "real aria2 transfer reaches the completed state");
+            Assert(item!.Progress == 100, "completed transfer reports 100 percent");
+            Assert(File.Exists(item.TargetPath), "downloaded file exists at aria2's reported path");
+            Assert((await File.ReadAllBytesAsync(item.TargetPath)).SequenceEqual(expected), "downloaded bytes match the local HTTP source");
+            await service.SaveSessionAsync();
+            Console.WriteLine("Real aria2 HTTP transfer passed.");
+        }
+        finally
+        {
+            try { await service.ShutdownAsync(); }
+            finally
+            {
+                try { Directory.Delete(root, recursive: true); }
+                catch (DirectoryNotFoundException) { }
+                try { Directory.Delete(runtimeDirectory, recursive: true); }
+                catch (DirectoryNotFoundException) { }
+            }
+        }
+    }
+
+    private static string? ReadArgument(string[] args, string name)
+    {
+        for (var index = 0; index < args.Length; index++)
+        {
+            if (args[index].Equals(name, StringComparison.OrdinalIgnoreCase))
+                return index + 1 < args.Length ? args[index + 1] : throw new ArgumentException($"Missing value for {name}.");
+        }
+        return null;
+    }
+
     private static async Task TestBrowserPipeAsync()
     {
         var handled = 0;
@@ -257,6 +333,105 @@ internal static class Program
     private static void Assert(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private sealed class LocalFileServer : IAsyncDisposable
+    {
+        private readonly byte[] _content;
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _serverTask;
+
+        public LocalFileServer(byte[] content)
+        {
+            _content = content;
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            Url = $"http://127.0.0.1:{port}/sample.bin";
+            _serverTask = Task.Run(RunAsync);
+        }
+
+        public string Url { get; }
+
+        private async Task RunAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_stop.Token); }
+                catch (OperationCanceledException) { break; }
+                catch (ObjectDisposedException) { break; }
+
+                using (client)
+                {
+                    var stream = client.GetStream();
+                    var request = await ReadRequestHeadersAsync(stream, _stop.Token);
+                    var firstLine = request.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+                    var method = firstLine.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+                    var rangeLine = request.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
+                        .FirstOrDefault(line => line.StartsWith("Range:", StringComparison.OrdinalIgnoreCase));
+
+                    var start = 0;
+                    var end = _content.Length - 1;
+                    if (rangeLine is not null)
+                    {
+                        var range = rangeLine[(rangeLine.IndexOf(':') + 1)..].Trim();
+                        if (range.StartsWith("bytes=", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var parts = range[6..].Split('-', 2);
+                            if (parts.Length == 2 && int.TryParse(parts[0], out var parsedStart) && parsedStart >= 0 && parsedStart < _content.Length)
+                            {
+                                start = parsedStart;
+                                if (int.TryParse(parts[1], out var parsedEnd)) end = Math.Clamp(parsedEnd, start, _content.Length - 1);
+                            }
+                        }
+                    }
+
+                    var body = method?.Equals("HEAD", StringComparison.OrdinalIgnoreCase) == true
+                        ? Array.Empty<byte>()
+                        : _content.Skip(start).Take(end - start + 1).ToArray();
+                    var status = rangeLine is null ? "200 OK" : "206 Partial Content";
+                    var contentLength = method?.Equals("HEAD", StringComparison.OrdinalIgnoreCase) == true ? _content.Length : body.Length;
+                    var headers = new StringBuilder()
+                        .Append($"HTTP/1.1 {status}\r\n")
+                        .Append("Content-Type: application/octet-stream\r\n")
+                        .Append($"Content-Length: {contentLength}\r\n")
+                        .Append("Accept-Ranges: bytes\r\n")
+                        .Append("Connection: close\r\n");
+                    if (rangeLine is not null && method?.Equals("HEAD", StringComparison.OrdinalIgnoreCase) != true)
+                        headers.Append($"Content-Range: bytes {start}-{end}/{_content.Length}\r\n");
+                    headers.Append("\r\n");
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes(headers.ToString()), _stop.Token);
+                    if (body.Length > 0) await stream.WriteAsync(body, _stop.Token);
+                    await stream.FlushAsync(_stop.Token);
+                }
+            }
+        }
+
+        private static async Task<string> ReadRequestHeadersAsync(Stream stream, CancellationToken cancellationToken)
+        {
+            var bytes = new List<byte>();
+            var one = new byte[1];
+            while (bytes.Count < 16 * 1024)
+            {
+                await stream.ReadExactlyAsync(one, cancellationToken);
+                bytes.Add(one[0]);
+                var count = bytes.Count;
+                if (count >= 4 && bytes[count - 4] == 13 && bytes[count - 3] == 10 && bytes[count - 2] == 13 && bytes[count - 1] == 10)
+                    return Encoding.ASCII.GetString(bytes.ToArray());
+            }
+            throw new InvalidDataException("HTTP request headers exceed the test server limit.");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            try { await _serverTask.WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (TimeoutException) { throw new InvalidOperationException("Local HTTP file server did not stop promptly."); }
+            finally { _stop.Dispose(); }
+        }
     }
 
     private const string RpcSecret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

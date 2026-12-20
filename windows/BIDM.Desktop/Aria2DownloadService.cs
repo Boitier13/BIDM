@@ -12,11 +12,17 @@ public sealed class Aria2DownloadService : IDownloadService, IAsyncDisposable
     private readonly Dictionary<string, DownloadMetadata> _metadataByGid = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _sourceUriByGid = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private readonly Func<BdmSettings, Aria2ProcessOptions>? _processOptionsFactory;
     private Aria2ProcessHost? _host;
     private int _concurrentLimit = 3;
     private long _globalSpeedLimit;
     private string _downloadDirectory = BdmSettings.DefaultDownloadDirectory;
     private bool _initialized;
+
+    public Aria2DownloadService() { }
+
+    public Aria2DownloadService(Func<BdmSettings, Aria2ProcessOptions> processOptionsFactory) =>
+        _processOptionsFactory = processOptionsFactory ?? throw new ArgumentNullException(nameof(processOptionsFactory));
 
     public IReadOnlyList<DownloadItem> Items => _items;
     public int ConcurrentLimit => _concurrentLimit;
@@ -33,7 +39,7 @@ public sealed class Aria2DownloadService : IDownloadService, IAsyncDisposable
             MaxConcurrentDownloads = Math.Clamp(settings.MaxConcurrentDownloads, 1, 20),
             GlobalSpeedLimitBytesPerSecond = Math.Max(0, settings.GlobalSpeedLimitBytesPerSecond),
         };
-        _host ??= new Aria2ProcessHost(Aria2ProcessOptions.CreateDefault(engineSettings));
+        _host ??= new Aria2ProcessHost(_processOptionsFactory?.Invoke(engineSettings) ?? Aria2ProcessOptions.CreateDefault(engineSettings));
         await _host.StartAsync(cancellationToken);
         _concurrentLimit = engineSettings.MaxConcurrentDownloads;
         _globalSpeedLimit = engineSettings.GlobalSpeedLimitBytesPerSecond;
