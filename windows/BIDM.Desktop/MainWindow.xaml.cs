@@ -42,8 +42,10 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            App.WriteStartupDiagnostic("Captured the MainWindow XAML exception; reading WinRT restricted error info.");
             var restrictedErrorInfo = App.ReadRestrictedErrorInfo();
-            App.WriteStartupDiagnostic($"MainWindow.xaml failed: {exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}; {restrictedErrorInfo}");
+            App.WriteStartupDiagnostic($"WinRT restricted XAML details: {restrictedErrorInfo}");
+            App.WriteStartupDiagnostic($"MainWindow.xaml failed: {exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}");
             throw;
         }
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
