@@ -29,22 +29,244 @@ public sealed partial class MainWindow : Window
     public ObservableCollection<DownloadItem> Items { get; } = [];
     public ObservableCollection<DownloadItem> QueueItems { get; } = [];
 
+    private static SolidColorBrush UiBrush(byte red, byte green, byte blue) =>
+        new(ColorHelper.FromArgb(255, red, green, blue));
+
+    private static TextBlock UiText(string text, double size = 14, bool strong = false) => new()
+    {
+        Text = text,
+        FontSize = size,
+        FontWeight = strong ? FontWeights.ExtraBold : FontWeights.Normal,
+        Foreground = UiBrush(237, 246, 252),
+        TextTrimming = TextTrimming.CharacterEllipsis,
+    };
+
+    private static Button UiButton(string text, string styleKey = "OutlineButtonStyle")
+    {
+        var button = new Button { Content = text, Margin = new Thickness(3) };
+        try { button.Style = Application.Current.Resources[styleKey] as Style; }
+        catch (KeyNotFoundException) { }
+        return button;
+    }
+
+    private void BuildUi()
+    {
+        // The app's packaged App.xaml loads, but any generated Window.InitializeComponent
+        // currently throws XamlParseException on the Windows runner. Build this same
+        // interaction surface in code so the actual desktop window remains usable.
+        ActiveSummary = UiText("0 ACTIF", 12, true);
+        PausedSummary = UiText("0 EN PAUSE", 12, true);
+        CompleteSummary = UiText("0 TERMINÉ", 12, true);
+        HomeNav = UiButton("Accueil", "SelectedNavButtonStyle");
+        QueueNav = UiButton("File d’attente");
+        SettingsNav = UiButton("Paramètres");
+        HomePage = new Border();
+        QueuePage = new Border { Visibility = Visibility.Collapsed };
+        SettingsPage = new Border { Visibility = Visibility.Collapsed };
+        EngineStateText = UiText("Initialisation du moteur…", 12, true);
+        FilterAll = UiButton("Tout", "FilterSelectedButtonStyle");
+        SearchBox = new TextBox { PlaceholderText = "Rechercher un téléchargement…", Width = 280 };
+        DownloadList = new ListView { SelectionMode = ListViewSelectionMode.Single, DisplayMemberPath = nameof(DownloadItem.Name) };
+        HomeEmptyState = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        HomeEmptyTitle = UiText("Votre file est vide", 20, true);
+        HomeEmptyMessage = UiText("Ajoutez une adresse ou importez un fichier torrent ou Metalink.");
+        QueueLimitInfo = UiText("Limite transmise au moteur aria2.", 13);
+        QueueLimitText = UiText("3", 16, true);
+        QueueCountText = UiText("0 tâche(s)", 13);
+        QueueList = new ListView { SelectionMode = ListViewSelectionMode.Single, DisplayMemberPath = nameof(DownloadItem.Name) };
+        QueueEmptyState = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        StartupToggle = new ToggleSwitch { Header = "Démarrer avec Windows", OnContent = "Oui", OffContent = "Non" };
+        CloseBehaviorCombo = new ComboBox { MinWidth = 260 };
+        CloseBehaviorCombo.Items.Add(new ComboBoxItem { Content = "Demander à chaque fois" });
+        CloseBehaviorCombo.Items.Add(new ComboBoxItem { Content = "Continuer en arrière-plan" });
+        CloseBehaviorCombo.Items.Add(new ComboBoxItem { Content = "Quitter après sauvegarde" });
+        DownloadFolderBox = new TextBox { PlaceholderText = "Dossier de téléchargement" };
+        GlobalSpeedCombo = new ComboBox { MinWidth = 220 };
+        foreach (var option in new[] { "Sans limite", "1 Mo/s", "5 Mo/s", "10 Mo/s" })
+            GlobalSpeedCombo.Items.Add(new ComboBoxItem { Content = option });
+        EdgeCaptureToggle = new ToggleSwitch { Header = "Détection automatique", IsEnabled = false };
+        ItemCount = UiText("0 éléments", 12, true);
+
+        var root = new Grid { Background = UiBrush(7, 24, 45) };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(58) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(52) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
+
+        var header = new Border { Padding = new Thickness(20, 0, 20, 0), Background = UiBrush(12, 33, 59) };
+        var headerBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 20, VerticalAlignment = VerticalAlignment.Center };
+        var brand = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        brand.Children.Add(UiText("BDM", 20, true));
+        brand.Children.Add(UiText("BOITIER DOWNLOAD MANAGER", 11, true));
+        headerBar.Children.Add(brand);
+        headerBar.Children.Add(ActiveSummary);
+        headerBar.Children.Add(PausedSummary);
+        headerBar.Children.Add(CompleteSummary);
+        headerBar.Children.Add(EngineStateText);
+        header.Content = headerBar;
+        Grid.SetRow(header, 0);
+        root.Children.Add(header);
+
+        var navigation = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Padding = new Thickness(14, 7, 14, 7), Background = UiBrush(10, 32, 56) };
+        var addLink = UiButton("＋ Ajouter un lien", "AccentButtonStyle");
+        addLink.Click += AddLink_Click;
+        navigation.Children.Add(addLink);
+        HomeNav.Click += Home_Click;
+        QueueNav.Click += Queue_Click;
+        SettingsNav.Click += Settings_Click;
+        navigation.Children.Add(HomeNav);
+        navigation.Children.Add(QueueNav);
+        var torrent = UiButton("Torrent / Metalink");
+        torrent.Click += Torrent_Click;
+        navigation.Children.Add(torrent);
+        var pauseAll = UiButton("Tout mettre en pause");
+        pauseAll.Click += PauseAll_Click;
+        navigation.Children.Add(pauseAll);
+        var clearCompleted = UiButton("Retirer les terminés");
+        clearCompleted.Click += ClearCompleted_Click;
+        navigation.Children.Add(clearCompleted);
+        navigation.Children.Add(SettingsNav);
+        Grid.SetRow(navigation, 1);
+        root.Children.Add(navigation);
+
+        var body = new Grid { Margin = new Thickness(20, 14, 20, 10) };
+        var home = new StackPanel { Spacing = 10 };
+        home.Children.Add(UiText("Téléchargements", 28, true));
+        home.Children.Add(UiText("Retrouvez et gérez vos téléchargements depuis un seul endroit.", 14));
+        var homeToolbar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        FilterAll.Tag = "all";
+        FilterAll.Click += Filter_Click;
+        homeToolbar.Children.Add(FilterAll);
+        foreach (var (label, key) in new[] { ("Actifs", "active"), ("En attente", "waiting"), ("En pause", "paused"), ("Terminés", "complete"), ("Erreurs", "error") })
+        {
+            var filter = UiButton(label, "FilterButtonStyle");
+            filter.Tag = key;
+            filter.Click += Filter_Click;
+            homeToolbar.Children.Add(filter);
+        }
+        SearchBox.TextChanged += Search_TextChanged;
+        homeToolbar.Children.Add(SearchBox);
+        home.Children.Add(homeToolbar);
+        var itemActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        var pauseSelected = UiButton("Pause / reprendre");
+        pauseSelected.Click += (sender, args) =>
+        {
+            if (sender is Button button && DownloadList.SelectedItem is DownloadItem item)
+            {
+                button.Tag = item;
+                ToggleDownload_Click(sender, args);
+            }
+        };
+        itemActions.Children.Add(pauseSelected);
+        var limitSelected = UiButton("Limite de débit");
+        limitSelected.Click += (sender, args) =>
+        {
+            if (sender is Button button && DownloadList.SelectedItem is DownloadItem item)
+            {
+                button.Tag = item;
+                Limit_Click(sender, args);
+            }
+        };
+        itemActions.Children.Add(limitSelected);
+        var detailsSelected = UiButton("Détails");
+        detailsSelected.Click += (sender, args) =>
+        {
+            if (sender is Button button && DownloadList.SelectedItem is DownloadItem item)
+            {
+                button.Tag = item;
+                Details_Click(sender, args);
+            }
+        };
+        itemActions.Children.Add(detailsSelected);
+        var removeSelected = UiButton("Retirer");
+        removeSelected.Click += (sender, args) =>
+        {
+            if (sender is Button button && DownloadList.SelectedItem is DownloadItem item)
+            {
+                button.Tag = item;
+                Remove_Click(sender, args);
+            }
+        };
+        itemActions.Children.Add(removeSelected);
+        home.Children.Add(itemActions);
+        DownloadList.ItemsSource = Items;
+        DownloadList.Height = 390;
+        home.Children.Add(DownloadList);
+        HomeEmptyState.Children.Add(HomeEmptyTitle);
+        HomeEmptyState.Children.Add(HomeEmptyMessage);
+        var emptyAdd = UiButton("Ajouter un téléchargement", "AccentButtonStyle");
+        emptyAdd.Click += AddLink_Click;
+        HomeEmptyState.Children.Add(emptyAdd);
+        home.Children.Add(HomeEmptyState);
+        HomePage.Padding = new Thickness(0);
+        HomePage.Content = home;
+        body.Children.Add(HomePage);
+
+        var queue = new StackPanel { Spacing = 12 };
+        queue.Children.Add(UiText("Gestionnaire de file", 28, true));
+        queue.Children.Add(UiText("Choisissez l’ordre et le nombre de téléchargements lancés en même temps."));
+        queue.Children.Add(QueueLimitInfo);
+        var queueControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var minus = UiButton("−");
+        minus.Click += QueueLimitMinus_Click;
+        var plus = UiButton("+");
+        plus.Click += QueueLimitPlus_Click;
+        queueControls.Children.Add(minus);
+        queueControls.Children.Add(QueueLimitText);
+        queueControls.Children.Add(plus);
+        queueControls.Children.Add(QueueCountText);
+        queue.Children.Add(queueControls);
+        QueueList.ItemsSource = QueueItems;
+        QueueList.Height = 420;
+        queue.Children.Add(QueueList);
+        QueueEmptyState.Children.Add(UiText("La file est à jour", 18, true));
+        queue.Children.Add(QueueEmptyState);
+        QueuePage.Content = queue;
+        body.Children.Add(QueuePage);
+
+        var settings = new StackPanel { Spacing = 12, MaxWidth = 720 };
+        settings.Children.Add(UiText("Paramètres", 28, true));
+        settings.Children.Add(StartupToggle);
+        settings.Children.Add(UiText("À la fermeture de la fenêtre"));
+        settings.Children.Add(CloseBehaviorCombo);
+        settings.Children.Add(UiText("Dossier de téléchargement"));
+        settings.Children.Add(DownloadFolderBox);
+        var browse = UiButton("Parcourir…");
+        browse.Click += BrowseFolder_Click;
+        settings.Children.Add(browse);
+        settings.Children.Add(UiText("Limite globale de débit"));
+        settings.Children.Add(GlobalSpeedCombo);
+        settings.Children.Add(EdgeCaptureToggle);
+        SettingsPage.Content = settings;
+        body.Children.Add(SettingsPage);
+        Grid.SetRow(body, 2);
+        root.Children.Add(body);
+
+        var footer = new Border { Padding = new Thickness(18, 0, 18, 0), Background = UiBrush(10, 32, 56) };
+        var footerBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        footerBar.Children.Add(ItemCount);
+        footerBar.Children.Add(UiText("BDM · alpha", 12, true));
+        footer.Content = footerBar;
+        Grid.SetRow(footer, 3);
+        root.Children.Add(footer);
+
+        StartupToggle.Toggled += StartupToggle_Toggled;
+        CloseBehaviorCombo.SelectionChanged += CloseBehaviorCombo_SelectionChanged;
+        GlobalSpeedCombo.SelectionChanged += GlobalSpeedCombo_SelectionChanged;
+        DownloadFolderBox.LostFocus += DownloadFolderBox_LostFocus;
+        root.Loaded += RootGrid_Loaded;
+        Content = root;
+        ShowPage("home");
+    }
+
     public MainWindow() : this(new Aria2DownloadService()) { }
 
     public MainWindow(IDownloadService service)
     {
         _service = service;
-        App.WriteStartupDiagnostic("MainWindow constructor entered; loading MainWindow.xaml.");
-        try
-        {
-            InitializeComponent();
-            App.WriteStartupDiagnostic("MainWindow.xaml loaded successfully.");
-        }
-        catch (Exception exception)
-        {
-            App.WriteStartupDiagnostic($"MainWindow.xaml failed: {App.DescribeStartupException(exception)}");
-            throw;
-        }
+        App.WriteStartupDiagnostic("MainWindow constructor entered; composing the WinUI tree in code because compiled Window XAML fails in the unpackaged runtime.");
+        BuildUi();
+        App.WriteStartupDiagnostic("MainWindow control tree constructed without compiled Window XAML.");
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
         {
             try { SystemBackdrop = new MicaBackdrop(); }

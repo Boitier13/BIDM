@@ -611,10 +611,10 @@ internal static class Program
             Console.WriteLine($"Starting packaged BDM minimal-XAML mode: sessionId={Process.GetCurrentProcess().SessionId}, userInteractive={Environment.UserInteractive}, profile={profile}.");
             desktopProcess = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start BDM in minimal-XAML mode.");
             var title = await WaitForVisibleMainWindowAsync(desktopProcess, startupLogPath, TimeSpan.FromSeconds(20));
-            Assert(title == "BDM XAML Probe", $"minimal compiled XAML window is the visible window; actual title='{title}'");
+            Assert(title == "BDM XAML Probe", $"minimal runtime-XAML window is the visible window; actual title='{title}'");
             var probeLog = File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "No startup log was written.";
             Console.WriteLine($"Minimal XAML probe startup diagnostics: {probeLog}");
-            Console.WriteLine($"PASS: packaged BDM displayed its minimal compiled XAML window '{title}'.");
+            Console.WriteLine($"PASS: packaged BDM displayed its minimal runtime-XAML window '{title}'.");
         }
         finally
         {
