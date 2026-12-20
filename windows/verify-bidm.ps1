@@ -30,9 +30,11 @@ function Invoke-DotNet([string[]]$Arguments) {
                     $diagnostics += "Contents of $($jsonFile.FullName):"
                     $diagnostics += $content.Substring(0, [Math]::Min($content.Length, 3000)) -split "`r?`n" | Select-Object -First 10
                 }
-                $inputFile = $compilerFiles | Where-Object { $_.Name -eq 'input.json' } | Select-Object -First 1
+                $inputFile = Get-ChildItem -LiteralPath $objDirectory -Filter 'input.json' -Recurse -File -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
                 $compilerExe = Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.nuget\packages\microsoft.windowsappsdk') -Filter 'XamlCompiler.exe' -Recurse -File -ErrorAction SilentlyContinue |
                     Select-Object -First 1
+                $diagnostics += "XAML direct-diagnostic prerequisites: input=$([bool]$inputFile), compiler=$([bool]$compilerExe)"
                 if ($inputFile -and $compilerExe) {
                     $rerunOutput = Join-Path $inputFile.DirectoryName 'output-diagnostic.json'
                     $compilerPath = $compilerExe.FullName
