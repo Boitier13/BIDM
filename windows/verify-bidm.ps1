@@ -13,8 +13,19 @@ function Invoke-DotNet([string[]]$Arguments) {
     foreach ($line in $output) { Write-Output $line }
     if ($exitCode -ne 0) {
         if ($output -match 'MSB3073') {
-            # XAML compilation can fail inside a child process; preserve its surrounding console output.
+            # XAML compilation can fail inside a child process; preserve its context and compiler result file.
             $diagnostics = @($output | Select-Object -Last 40)
+            $projectPath = $Arguments | Where-Object { $_.EndsWith('.csproj', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+            if ($projectPath) {
+                $objDirectory = Join-Path (Split-Path -Parent $projectPath) 'obj'
+                $compilerOutput = Get-ChildItem -LiteralPath $objDirectory -Filter 'output.json' -Recurse -File -ErrorAction SilentlyContinue |
+                    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+                if ($compilerOutput) {
+                    $content = Get-Content -LiteralPath $compilerOutput.FullName -Raw
+                    $diagnostics += "XAML compiler output file: $($compilerOutput.FullName)"
+                    $diagnostics += $content -split "`r?`n" | Select-Object -First 30
+                }
+            }
         }
         else {
             $diagnostics = @($output | Where-Object { $_.ToString() -match '(?i)(error|failed|NU\d{4})' })
