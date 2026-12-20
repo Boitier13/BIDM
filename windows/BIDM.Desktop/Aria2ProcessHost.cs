@@ -14,6 +14,9 @@ public sealed record Aria2ProcessOptions
     public required string DownloadDirectory { get; init; }
     public int MaxConcurrentDownloads { get; init; } = 3;
     public long GlobalSpeedLimitBytesPerSecond { get; init; }
+    public bool EnableDht { get; init; } = true;
+    public bool EnablePeerExchange { get; init; } = true;
+    public bool EnableLocalPeerDiscovery { get; init; } = true;
     public TimeSpan StartupTimeout { get; init; } = TimeSpan.FromSeconds(15);
 
     public static Aria2ProcessOptions CreateDefault(BdmSettings settings)
@@ -290,6 +293,9 @@ public sealed class Aria2ProcessHost : IAsyncDisposable
             $"dir={ConfigPath(_options.DownloadDirectory)}",
             $"max-concurrent-downloads={_options.MaxConcurrentDownloads}",
             $"max-overall-download-limit={_options.GlobalSpeedLimitBytesPerSecond}",
+            $"enable-dht={_options.EnableDht.ToString().ToLowerInvariant()}",
+            $"enable-peer-exchange={_options.EnablePeerExchange.ToString().ToLowerInvariant()}",
+            $"bt-enable-lpd={_options.EnableLocalPeerDiscovery.ToString().ToLowerInvariant()}",
             $"bt-save-metadata=true",
         };
         var content = string.Join('\n', lines) + "\n";

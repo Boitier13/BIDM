@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -192,6 +193,9 @@ internal static class Program
             DownloadDirectory = settings.DownloadDirectory,
             MaxConcurrentDownloads = settings.MaxConcurrentDownloads,
             GlobalSpeedLimitBytesPerSecond = settings.GlobalSpeedLimitBytesPerSecond,
+            EnableDht = false,
+            EnablePeerExchange = false,
+            EnableLocalPeerDiscovery = false,
         });
 
         try
@@ -324,6 +328,37 @@ internal static class Program
             var torrentStateAfterRemoval = service.Items.SingleOrDefault(candidate => candidate.EngineId == torrentGid)?.Status;
             Assert(torrentStateAfterRemoval is null or "Terminé", "seeding stops after the web-seed payload is verified");
 
+            await using (var tracker = new LocalBitTorrentTracker())
+            {
+                var peerSeedDirectory = Path.Combine(root, "peer-seed");
+                var peerDownloadDirectory = Path.Combine(downloadDirectory, "peer-to-peer");
+                Directory.CreateDirectory(peerSeedDirectory);
+                await File.WriteAllBytesAsync(Path.Combine(peerSeedDirectory, "peer-to-peer.bin"), expected);
+                var peerTorrent = BuildSingleFileTorrent(expected, "peer-to-peer.bin", tracker.Url);
+                var peerTorrentPath = Path.Combine(root, "peer-to-peer.torrent");
+                await File.WriteAllBytesAsync(peerTorrentPath, peerTorrent);
+                var peerPort = ReserveTcpPort();
+                await using var seeder = await LocalTorrentSeeder.StartAsync(aria2Path, peerTorrentPath, peerSeedDirectory, peerPort, tracker);
+
+                var peerDirectory = Path.Combine(downloadDirectory, "peer-to-peer-client");
+                await service.AddTorrentAsync(peerTorrent, "local-peer.torrent", peerDirectory, new DownloadOptions(), startPaused: false);
+                deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+                DownloadItem? peerItem = null;
+                while (DateTime.UtcNow < deadline)
+                {
+                    await service.RefreshAsync();
+                    peerItem = service.Items.SingleOrDefault(candidate => candidate.Name == "peer-to-peer.bin");
+                    if (peerItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a peer-to-peer torrent error: {peerItem.ErrorMessage}");
+                    if (peerItem is { Progress: 100 } && File.Exists(peerItem.TargetPath)) break;
+                    await Task.Delay(150);
+                }
+                var peerDiagnostics = string.Join(", ", service.Items.Select(candidate => candidate.Name + "[" + candidate.Source + "]=" + candidate.Status + ":" + candidate.Progress + "%:" + candidate.TargetPath + ":" + candidate.ErrorMessage));
+                Assert(peerItem?.Progress == 100, $"aria2 completes a tracker-discovered peer-to-peer transfer without a web seed; tracker peer offers={tracker.PeerOffers}; current tasks: {peerDiagnostics}");
+                Assert(tracker.PeerOffers > 0, $"the local BitTorrent tracker supplied the independent seeder to the client; offers={tracker.PeerOffers}");
+                Assert((await File.ReadAllBytesAsync(peerItem!.TargetPath)).SequenceEqual(expected), "peer-to-peer torrent bytes match all advertised piece hashes");
+                await service.RemoveAsync(peerItem);
+            }
+
             var cancelUri = new Uri(new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/cancel.bin");
             await service.AddUriAsync(cancelUri.AbsoluteUri, downloadDirectory, new DownloadOptions(), startPaused: true);
             await service.RefreshAsync();
@@ -335,13 +370,13 @@ internal static class Program
 
             var completedBeforeClear = service.Items.Count(candidate => candidate.Status == "Terminé");
             var cleared = await service.ClearCompletedAsync();
-            var minimumCompletedResults = sftpServer is null ? 3 : 4;
+            var minimumCompletedResults = sftpServer is null ? 4 : 5;
             Assert(cleared == completedBeforeClear && completedBeforeClear >= minimumCompletedResults, "clear-completed removes all completed protocol test results");
             Assert(service.Items.Count == 0, "cleared downloads disappear from the service snapshot");
             await service.SaveSessionAsync();
             Console.WriteLine(sftpServer is null
-                ? "Real aria2 HTTP, FTP, Metalink and torrent web-seed downloads, pause/resume, cancellation and history clearing passed; SFTP was skipped."
-                : "Real aria2 HTTP, FTP, SFTP, Metalink and torrent web-seed downloads, pause/resume, cancellation and history clearing passed.");
+                ? "Real aria2 HTTP, FTP, Metalink, torrent web-seed and tracker-discovered peer-to-peer downloads, pause/resume, cancellation and history clearing passed; SFTP was skipped."
+                : "Real aria2 HTTP, FTP, SFTP, Metalink, torrent web-seed and tracker-discovered peer-to-peer downloads, pause/resume, cancellation and history clearing passed.");
         }
         finally
         {
@@ -704,6 +739,39 @@ internal static class Program
         await stream.FlushAsync(cancellationToken);
     }
 
+    private static int ReserveTcpPort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+
+    private static byte[] BuildSingleFileTorrent(byte[] content, string name, string announceUrl)
+    {
+        const int pieceLength = 256 * 1024;
+        using var pieces = new MemoryStream();
+        for (var offset = 0; offset < content.Length; offset += pieceLength)
+            pieces.Write(SHA1.HashData(content.AsSpan(offset, Math.Min(pieceLength, content.Length - offset))));
+
+        using var info = new MemoryStream();
+        void WriteInfo(string value) => info.Write(Encoding.ASCII.GetBytes(value));
+        var nameBytes = Encoding.UTF8.GetBytes(name);
+        WriteInfo($"d6:lengthi{content.Length}e4:name{nameBytes.Length}:");
+        info.Write(nameBytes);
+        WriteInfo($"12:piece lengthi{pieceLength}e6:pieces{pieces.Length}:");
+        info.Write(pieces.ToArray());
+        WriteInfo("e");
+
+        using var torrent = new MemoryStream();
+        var announceBytes = Encoding.ASCII.GetBytes(announceUrl);
+        torrent.Write(Encoding.ASCII.GetBytes($"d8:announce{announceBytes.Length}:"));
+        torrent.Write(announceBytes);
+        torrent.Write(Encoding.ASCII.GetBytes("4:info"));
+        torrent.Write(info.ToArray());
+        torrent.WriteByte((byte)'e');
+        return torrent.ToArray();
+    }
+
     private static byte[] BuildSingleFileWebSeedTorrent(byte[] content, string webSeedUri)
     {
         using var torrent = new MemoryStream();
@@ -729,6 +797,192 @@ internal static class Program
     private static void Assert(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private sealed class LocalBitTorrentTracker : IAsyncDisposable
+    {
+        private sealed record Peer(IPAddress Address, int Port);
+
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly ConcurrentDictionary<string, ConcurrentDictionary<int, Peer>> _peers = new(StringComparer.Ordinal);
+        private readonly ConcurrentBag<Task> _handlers = [];
+        private readonly Task _acceptTask;
+        private int _peerOffers;
+
+        public LocalBitTorrentTracker()
+        {
+            _listener.Start();
+            var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            Url = $"http://127.0.0.1:{port}/announce";
+            _acceptTask = Task.Run(AcceptClientsAsync);
+        }
+
+        public string Url { get; }
+        public int PeerOffers => Volatile.Read(ref _peerOffers);
+        public bool HasAnnounced(int port) => _peers.Values.Any(peers => peers.ContainsKey(port));
+
+        private async Task AcceptClientsAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_stop.Token); }
+                catch (OperationCanceledException) { break; }
+                catch (ObjectDisposedException) { break; }
+                _handlers.Add(HandleClientAsync(client, _stop.Token));
+            }
+        }
+
+        private async Task HandleClientAsync(TcpClient client, CancellationToken cancellationToken)
+        {
+            using (client)
+            {
+                try
+                {
+                    var stream = client.GetStream();
+                    using var reader = new StreamReader(stream, Encoding.ASCII, detectEncodingFromByteOrderMarks: false, 1024, leaveOpen: true);
+                    var requestLine = await reader.ReadLineAsync(cancellationToken);
+                    if (string.IsNullOrWhiteSpace(requestLine)) return;
+                    string? header;
+                    while (!string.IsNullOrEmpty(header = await reader.ReadLineAsync(cancellationToken))) { }
+                    var parts = requestLine.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length < 2) return;
+                    var question = parts[1].IndexOf('?');
+                    if (question < 0) return;
+                    var fields = parts[1][(question + 1)..].Split('&')
+                        .Select(field => field.Split('=', 2))
+                        .Where(pair => pair.Length == 2)
+                        .ToDictionary(pair => pair[0], pair => pair[1], StringComparer.Ordinal);
+                    if (!fields.TryGetValue("info_hash", out var encodedHash) || !fields.TryGetValue("port", out var encodedPort)) return;
+                    var hashBytes = DecodeTrackerValue(encodedHash);
+                    if (hashBytes.Length != 20 || !int.TryParse(Encoding.ASCII.GetString(DecodeTrackerValue(encodedPort)), out var peerPort) || peerPort is < 1 or > 65535) return;
+                    var infoHash = Convert.ToHexString(hashBytes);
+                    var address = ((IPEndPoint)client.Client.RemoteEndPoint!).Address.MapToIPv4();
+                    var peers = _peers.GetOrAdd(infoHash, _ => new ConcurrentDictionary<int, Peer>());
+                    peers[peerPort] = new Peer(address, peerPort);
+                    var offeredPeers = peers.Values.Where(peer => peer.Port != peerPort).ToArray();
+                    if (offeredPeers.Length > 0) Interlocked.Increment(ref _peerOffers);
+
+                    using var compact = new MemoryStream();
+                    foreach (var peer in offeredPeers)
+                    {
+                        compact.Write(peer.Address.GetAddressBytes());
+                        compact.WriteByte((byte)(peer.Port >> 8));
+                        compact.WriteByte((byte)peer.Port);
+                    }
+                    var payload = compact.ToArray();
+                    var bodyPrefix = Encoding.ASCII.GetBytes($"d8:intervali2e5:peers{payload.Length}:");
+                    var body = new byte[bodyPrefix.Length + payload.Length + 1];
+                    bodyPrefix.CopyTo(body, 0);
+                    payload.CopyTo(body, bodyPrefix.Length);
+                    body[^1] = (byte)'e';
+                    var responseHeader = Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(responseHeader, cancellationToken);
+                    await stream.WriteAsync(body, cancellationToken);
+                    await stream.FlushAsync(cancellationToken);
+                }
+                catch (IOException) { }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+            }
+        }
+
+        private static byte[] DecodeTrackerValue(string value)
+        {
+            using var decoded = new MemoryStream();
+            for (var index = 0; index < value.Length; index++)
+            {
+                if (value[index] == '%' && index + 2 < value.Length &&
+                    byte.TryParse(value.AsSpan(index + 1, 2), System.Globalization.NumberStyles.HexNumber, null, out var item))
+                {
+                    decoded.WriteByte(item);
+                    index += 2;
+                }
+                else if (value[index] == '+') decoded.WriteByte((byte)' ');
+                else decoded.WriteByte((byte)value[index]);
+            }
+            return decoded.ToArray();
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            try { await _acceptTask.WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (TimeoutException) { throw new InvalidOperationException("Local BitTorrent tracker did not stop promptly."); }
+            try { await Task.WhenAll(_handlers.ToArray()).WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { throw new InvalidOperationException("Local BitTorrent tracker requests did not finish promptly."); }
+            _stop.Dispose();
+        }
+    }
+
+    private sealed class LocalTorrentSeeder : IAsyncDisposable
+    {
+        private readonly Process _process;
+        private readonly Task<string> _stdout;
+        private readonly Task<string> _stderr;
+
+        private LocalTorrentSeeder(Process process)
+        {
+            _process = process;
+            _stdout = process.StandardOutput.ReadToEndAsync();
+            _stderr = process.StandardError.ReadToEndAsync();
+        }
+
+        public static async Task<LocalTorrentSeeder> StartAsync(string aria2Path, string torrentPath, string directory, int listenPort, LocalBitTorrentTracker tracker)
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = aria2Path,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            foreach (var argument in new[]
+            {
+                "--no-conf=true", "--enable-rpc=false", "--enable-dht=false", "--enable-peer-exchange=false",
+                "--bt-enable-lpd=false", "--check-integrity=true", "--seed-time=0", "--seed-ratio=0",
+                $"--listen-port={listenPort}", $"--dir={Path.GetFullPath(directory)}", Path.GetFullPath(torrentPath),
+            }) startInfo.ArgumentList.Add(argument);
+            var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the local BitTorrent seed peer.");
+            var seeder = new LocalTorrentSeeder(process);
+            try
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(25);
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (process.HasExited)
+                        throw new InvalidOperationException($"Local BitTorrent seed process exited with code {process.ExitCode}: {await seeder._stderr} {await seeder._stdout}");
+                    if (tracker.HasAnnounced(listenPort)) return seeder;
+                    await Task.Delay(100);
+                }
+                throw new TimeoutException("Local BitTorrent seed peer did not announce to the loopback tracker within 25 seconds.");
+            }
+            catch (Exception exception)
+            {
+                await seeder.DisposeAsync();
+                if (exception is TimeoutException)
+                    throw new TimeoutException($"{exception.Message} aria2 output: {await seeder.GetDiagnosticsAsync()}");
+                throw;
+            }
+        }
+
+        public async Task<string> GetDiagnosticsAsync() =>
+            string.Join(Environment.NewLine, await Task.WhenAll(_stdout, _stderr));
+
+        public async ValueTask DisposeAsync()
+        {
+            if (!_process.HasExited)
+            {
+                try { _process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                try { await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException) { throw new InvalidOperationException("Local BitTorrent seed process did not stop promptly."); }
+            }
+            await Task.WhenAll(_stdout, _stderr).WaitAsync(TimeSpan.FromSeconds(5));
+            _process.Dispose();
+        }
     }
 
     private sealed class LocalSftpServer : IAsyncDisposable
