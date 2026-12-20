@@ -123,7 +123,7 @@ jobs:
           retention-days: 14
 
       - name: Diagnose live WinUI startup in the hosted Windows session
-        if: github.event_name == 'workflow_dispatch' && inputs.live_desktop_smoke
+        if: (github.event_name == 'workflow_dispatch' && inputs.live_desktop_smoke) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-winui]'))
         continue-on-error: true
         shell: pwsh
         run: |
