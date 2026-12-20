@@ -97,7 +97,8 @@ jobs:
             "--aria2-path", "$env:ARIA2_PATH",
             "--desktop-path", (Join-Path $app "BDM.exe"),
             "--browser-host-path", (Join-Path $app "native-host\BDM.BrowserHost.exe"),
-            "--edge-background-path", (Join-Path $app "extensions\edge\background.js")
+            "--edge-background-path", (Join-Path $app "extensions\edge\background.js"),
+            "--extension-harness-path", "browser-extension/test-native-flow.mjs"
           )
           $checkOutput = @(& dotnet @arguments 2>&1)
           $checkExitCode = $LASTEXITCODE

@@ -28,9 +28,10 @@ internal static class Program
             var desktopPath = ReadArgument(args, "--desktop-path");
             var browserHostPath = ReadArgument(args, "--browser-host-path");
             var extensionBackgroundPath = ReadArgument(args, "--edge-background-path");
+            var extensionHarnessPath = ReadArgument(args, "--extension-harness-path");
             if (!string.IsNullOrWhiteSpace(desktopPath) && !string.IsNullOrWhiteSpace(browserHostPath) &&
-                !string.IsNullOrWhiteSpace(extensionBackgroundPath))
-                await TestPublishedBrowserFlowAsync(desktopPath, browserHostPath, extensionBackgroundPath);
+                !string.IsNullOrWhiteSpace(extensionBackgroundPath) && !string.IsNullOrWhiteSpace(extensionHarnessPath))
+                await TestPublishedBrowserFlowAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
             else
                 Console.WriteLine("Packaged WinUI/native-host browser flow skipped (package paths not supplied).");
 
@@ -254,14 +255,16 @@ internal static class Program
         }
     }
 
-    private static async Task TestPublishedBrowserFlowAsync(string desktopPath, string browserHostPath, string extensionBackgroundPath)
+    private static async Task TestPublishedBrowserFlowAsync(string desktopPath, string browserHostPath, string extensionBackgroundPath, string extensionHarnessPath)
     {
         desktopPath = Path.GetFullPath(desktopPath);
         browserHostPath = Path.GetFullPath(browserHostPath);
         extensionBackgroundPath = Path.GetFullPath(extensionBackgroundPath);
+        extensionHarnessPath = Path.GetFullPath(extensionHarnessPath);
         Assert(File.Exists(desktopPath), $"published WinUI app exists: {desktopPath}");
         Assert(File.Exists(browserHostPath), $"published Native Messaging host exists: {browserHostPath}");
         Assert(File.Exists(extensionBackgroundPath), $"packaged Edge extension worker exists: {extensionBackgroundPath}");
+        Assert(File.Exists(extensionHarnessPath), $"extension/native-host integration harness exists: {extensionHarnessPath}");
 
         var root = Path.Combine(Path.GetTempPath(), "BDM.PackagedBrowserFlow", Guid.NewGuid().ToString("N"));
         var profile = Path.Combine(root, "profile");
@@ -290,6 +293,7 @@ internal static class Program
                 RedirectStandardError = true,
                 CreateNoWindow = true,
             };
+            startInfo.ArgumentList.Add(extensionHarnessPath);
             startInfo.ArgumentList.Add(extensionBackgroundPath);
             startInfo.ArgumentList.Add(browserHostPath);
             startInfo.ArgumentList.Add(desktopPath);
