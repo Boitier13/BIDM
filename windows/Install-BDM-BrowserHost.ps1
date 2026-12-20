@@ -67,4 +67,4 @@ if (-not $ChromeExtensionId -or -not $EdgeExtensionId) {
 }
 Write-Host "Extensions unpacked : $targetRoot\extensions\chrome, $targetRoot\extensions\edge et $targetRoot\extensions\firefox"
 Write-Host "Quittez puis relancez les navigateurs après avoir chargé l’extension."
-Write-Host "Les demandes sont ajoutées à la file de démonstration ; aria2 et les transferts réels ne sont pas encore intégrés."
+Write-Host "Les demandes sont relayées à BDM puis à aria2 si le moteur est disponible. Vérifiez l’installation avec le contrôle de transfert du workflow Windows."

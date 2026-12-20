@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.IO.Pipes;
+using System.Diagnostics;
 using BDM.Desktop;
 
 internal static class Program
@@ -23,6 +24,16 @@ internal static class Program
                 await TestRealAria2DownloadAsync(aria2Path);
             else
                 Console.WriteLine("Real aria2 transfer skipped (no --aria2-path supplied).");
+
+            var desktopPath = ReadArgument(args, "--desktop-path");
+            var browserHostPath = ReadArgument(args, "--browser-host-path");
+            var extensionBackgroundPath = ReadArgument(args, "--edge-background-path");
+            if (!string.IsNullOrWhiteSpace(desktopPath) && !string.IsNullOrWhiteSpace(browserHostPath) &&
+                !string.IsNullOrWhiteSpace(extensionBackgroundPath))
+                await TestPublishedBrowserFlowAsync(desktopPath, browserHostPath, extensionBackgroundPath);
+            else
+                Console.WriteLine("Packaged WinUI/native-host browser flow skipped (package paths not supplied).");
+
             Console.WriteLine("All BDM functional checks passed.");
             return 0;
         }
@@ -239,6 +250,118 @@ internal static class Program
                 catch (DirectoryNotFoundException) { }
                 try { Directory.Delete(runtimeDirectory, recursive: true); }
                 catch (DirectoryNotFoundException) { }
+            }
+        }
+    }
+
+    private static async Task TestPublishedBrowserFlowAsync(string desktopPath, string browserHostPath, string extensionBackgroundPath)
+    {
+        desktopPath = Path.GetFullPath(desktopPath);
+        browserHostPath = Path.GetFullPath(browserHostPath);
+        extensionBackgroundPath = Path.GetFullPath(extensionBackgroundPath);
+        Assert(File.Exists(desktopPath), $"published WinUI app exists: {desktopPath}");
+        Assert(File.Exists(browserHostPath), $"published Native Messaging host exists: {browserHostPath}");
+        Assert(File.Exists(extensionBackgroundPath), $"packaged Edge extension worker exists: {extensionBackgroundPath}");
+
+        var root = Path.Combine(Path.GetTempPath(), "BDM.PackagedBrowserFlow", Guid.NewGuid().ToString("N"));
+        var profile = Path.Combine(root, "profile");
+        var downloads = Path.Combine(root, "downloads");
+        var settingsPath = Path.Combine(profile, "BDM", "config", "settings.json");
+        var content = new byte[512 * 1024];
+        new Random(2718).NextBytes(content);
+        await using var httpServer = new LocalFileServer(content, TimeSpan.FromMilliseconds(2));
+        Process? node = null;
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(settingsPath)!);
+            Directory.CreateDirectory(downloads);
+            await File.WriteAllTextAsync(settingsPath, JsonSerializer.Serialize(new BdmSettings
+            {
+                DownloadDirectory = downloads,
+                MaxConcurrentDownloads = 2,
+            }));
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "node",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add(extensionBackgroundPath);
+            startInfo.ArgumentList.Add(browserHostPath);
+            startInfo.ArgumentList.Add(desktopPath);
+            startInfo.ArgumentList.Add(httpServer.Url);
+            startInfo.Environment["LOCALAPPDATA"] = profile;
+            node = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the packaged extension integration harness.");
+            var stdoutTask = node.StandardOutput.ReadToEndAsync();
+            var stderrTask = node.StandardError.ReadToEndAsync();
+            try
+            {
+                await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(45));
+            }
+            catch (TimeoutException)
+            {
+                try { node.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                throw new TimeoutException("The packaged Edge extension/native host/WinUI startup flow timed out.");
+            }
+
+            var output = await stdoutTask;
+            var errorOutput = await stderrTask;
+            Assert(node.ExitCode == 0, $"extension-to-native-host launch succeeded: {errorOutput} {output}");
+            using (var result = JsonDocument.Parse(output))
+                Assert(result.RootElement.GetProperty("ok").GetBoolean(), "packaged browser flow was accepted by BDM");
+
+            var downloadedPath = Path.Combine(downloads, "sample.bin");
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            while (DateTime.UtcNow < deadline && !File.Exists(downloadedPath))
+                await Task.Delay(100);
+            Assert(File.Exists(downloadedPath), "published WinUI app and bundled aria2 complete a browser-submitted transfer");
+            Assert((await File.ReadAllBytesAsync(downloadedPath)).SequenceEqual(content), "browser-submitted download matches the HTTP source bytes");
+            Console.WriteLine("Packaged Edge extension worker → Native Messaging host → WinUI app → bundled aria2 HTTP transfer passed.");
+        }
+        finally
+        {
+            if (node is { HasExited: false })
+            {
+                try { node.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                try { await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException) { }
+            }
+            await StopPublishedDesktopAsync(desktopPath);
+            try { Directory.Delete(root, recursive: true); }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    private static async Task StopPublishedDesktopAsync(string desktopPath)
+    {
+        var expectedPath = Path.GetFullPath(desktopPath);
+        foreach (var process in Process.GetProcessesByName("BDM"))
+        {
+            using (process)
+            {
+                try
+                {
+                    if (!string.Equals(Path.GetFullPath(process.MainModule?.FileName ?? string.Empty), expectedPath, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!process.HasExited)
+                    {
+                        process.CloseMainWindow();
+                        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
+                        catch (TimeoutException)
+                        {
+                            process.Kill(entireProcessTree: true);
+                            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                        }
+                    }
+                }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
             }
         }
     }

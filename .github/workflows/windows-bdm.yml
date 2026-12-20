@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - "windows/**"
+      - "browser-extension/**"
       - ".github/workflows/windows-bdm.yml"
   pull_request:
     paths:
       - "windows/**"
+      - "browser-extension/**"
       - ".github/workflows/windows-bdm.yml"
   workflow_dispatch:
 
@@ -16,7 +18,7 @@ permissions:
 
 jobs:
   build-winui:
-    name: Build BDM + browser host · Windows x64
+    name: Build, package and smoke-test BDM · Windows x64
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -27,12 +29,17 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - name: Setup Node.js for the browser extension integration check
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Restore and compile BDM and browser host
         id: compile
         shell: pwsh
         run: .\windows\verify-bidm.ps1 -Configuration Release
 
-      - name: Fetch pinned aria2 runtime for an end-to-end transfer check
+      - name: Fetch pinned aria2 runtime and check protocol capabilities
         shell: pwsh
         run: |
           $archive = Join-Path $env:RUNNER_TEMP "aria2-1.37.0-win-64bit-build1.zip"
@@ -46,23 +53,67 @@ jobs:
           if (-not $aria2) { throw "aria2c.exe was not present in the verified archive." }
           $version = (& $aria2.FullName --version 2>&1 | Out-String)
           if ($LASTEXITCODE -ne 0) { throw "The downloaded aria2 binary did not start." }
-          foreach ($feature in @("HTTPS", "BitTorrent", "Metalink")) {
+          foreach ($feature in @("HTTPS", "BitTorrent", "Metalink", "SFTP")) {
             if ($version -notmatch [regex]::Escape($feature)) { throw "aria2 runtime is missing required feature: $feature" }
           }
           "ARIA2_PATH=$($aria2.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "ARIA2_RUNTIME_DIRECTORY=$($aria2.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Run application-core and real-transfer functional checks
+      - name: Validate and package Chrome, Edge and Firefox extensions
+        shell: pwsh
+        working-directory: browser-extension
+        run: |
+          npm run check
+          if ($LASTEXITCODE -ne 0) { throw "Browser extension checks failed." }
+
+      - name: Publish unpackaged Windows x64 distribution
+        shell: pwsh
+        run: |
+          $package = Join-Path $env:RUNNER_TEMP "bdm-win-x64-package"
+          .\windows\package-bdm.ps1 -Configuration Release -Aria2RuntimeDirectory "$env:ARIA2_RUNTIME_DIRECTORY" -OutputDirectory $package
+          if ($LASTEXITCODE -ne 0) { throw "BDM packaging failed." }
+          $env:BDM_PACKAGE = $package
+          "BDM_PACKAGE=$package" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          foreach ($path in @(
+            (Join-Path $package "app\BDM.exe"),
+            (Join-Path $package "app\aria2\aria2c.exe"),
+            (Join-Path $package "app\native-host\BDM.BrowserHost.exe"),
+            (Join-Path $package "app\extensions\edge\background.js"),
+            (Join-Path $package "app\extensions\chrome\manifest.json"),
+            (Join-Path $package "app\extensions\firefox\manifest.json")
+          )) {
+            if (-not (Test-Path -LiteralPath $path)) { throw "Expected package file is missing: $path" }
+          }
+
+      - name: Run service tests and packaged Edge-to-WinUI download smoke test
         shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"
           $PSNativeCommandUseErrorActionPreference = $false
-          $checkOutput = @(& dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release --runtime win-x64 -- --aria2-path "$env:ARIA2_PATH" 2>&1)
+          $app = Join-Path $env:BDM_PACKAGE "app"
+          $arguments = @(
+            "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
+            "--configuration", "Release", "--runtime", "win-x64", "--",
+            "--aria2-path", "$env:ARIA2_PATH",
+            "--desktop-path", (Join-Path $app "BDM.exe"),
+            "--browser-host-path", (Join-Path $app "native-host\BDM.BrowserHost.exe"),
+            "--edge-background-path", (Join-Path $app "extensions\edge\background.js")
+          )
+          $checkOutput = @(& dotnet @arguments 2>&1)
           $checkExitCode = $LASTEXITCODE
           foreach ($line in $checkOutput) {
             $safe = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
             Write-Host "::notice title=Functional checks::$safe"
           }
           if ($checkExitCode -ne 0) { throw "Functional checks failed with exit code $checkExitCode." }
+
+      - name: Upload validated unpackaged Windows distribution
+        uses: actions/upload-artifact@v4
+        with:
+          name: BDM-win-x64-unpackaged
+          path: ${{ runner.temp }}/bdm-win-x64-package/app
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Diagnose WinUI XAML compiler failure
         if: steps.compile.outcome == 'failure'

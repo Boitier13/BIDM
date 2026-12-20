@@ -1,8 +1,10 @@
 # BDM — Boitier Download Manager — prototype Windows natif
 
-Projet WinUI 3/XAML ciblant Windows 10/11. `MainWindow` consomme `IDownloadService`; `Aria2DownloadService` est maintenant l’implémentation par défaut et traduit les commandes/snapshots vers le processus aria2 supervisé et son RPC loopback authentifié. L’ajout HTTP(S), FTP/SFTP, magnet, fichiers `.torrent`, Metalink, pause/reprise, réordonnancement, suppression, limites de débit et simultanéité ont un chemin d’exécution vers aria2. `DemoDownloadService` reste disponible pour les tests visuels injectés, mais n’est plus le service par défaut.
+Projet WinUI 3/XAML ciblant Windows 10/11. `MainWindow` consomme `IDownloadService`; `Aria2DownloadService` est l’implémentation par défaut et pilote aria2 via son processus supervisé et son RPC loopback authentifié. Le moteur expose les transferts HTTP(S), FTP/SFTP, magnet, torrent et Metalink, ainsi que pause/reprise, réordonnancement, suppression, limites de débit et simultanéité. `DemoDownloadService` reste disponible pour les tests visuels injectés, mais n’est plus le service par défaut.
 
-L’application et l’hôte navigateur compilent sur le runner Windows. Le workflow exécute aussi des contrôles fonctionnels du stockage des préférences, des options de téléchargement, du client JSON-RPC contre un faux serveur local et du pont Named Pipe. **Ces contrôles ne remplacent pas un test avec aria2 réel ni le lancement interactif de WinUI.** Le binaire Windows aria2 et ses DLL doivent encore être fournis dans `aria2/` à côté de `BDM.exe`; sans eux l’application indique le moteur indisponible et n’accepte pas les demandes du navigateur. aria2 interprète les fichiers torrent/Metalink et gère la reprise selon les protocoles activés dans son build. Les capacités du binaire fourni restent à vérifier.
+Le workflow Windows compile et publie BDM, l’hôte Native Messaging, les extensions Chrome/Edge/Firefox et un runtime aria2 épinglé par version et SHA-256. Il vérifie les capacités annoncées par aria2 (HTTPS, BitTorrent, Metalink et SFTP), exécute un transfert HTTP aria2 réel avec son cycle de vie, puis lance le paquet publié pour un contrôle d’intégration : code du worker Edge → trame Native Messaging → hôte Windows → application WinUI → aria2 fourni dans le paquet → transfert HTTP local. Le worker est exercé avec une API d’extension simulée, pas dans un navigateur réel. **Il reste à vérifier manuellement le chargement et les permissions dans Edge/Chrome, l’expérience visuelle interactive et les transferts effectifs FTP, SFTP, BitTorrent et Metalink.**
+
+Le workflow publie aussi l’archive non installable `BDM-win-x64-unpackaged` comme artefact de CI. Il ne s’agit pas d’un installateur signé. Le runtime aria2 n’est pas inclus au dépôt : `package-bdm.ps1` exige un dossier `-Aria2RuntimeDirectory` contenant `aria2c.exe` et ses DLL; sans moteur dans `app\aria2`, BDM affiche le moteur indisponible et refuse les demandes navigateur.
 
 La session aria2 est sauvegardée dans `%LOCALAPPDATA%\BDM\session\aria2.session`; les préférences non secrètes restent dans `%LOCALAPPDATA%\BDM\config\settings.json`. L’ancien instantané de démonstration `ui-session.json` n’est pas la source de vérité du service aria2. Les secrets RPC sont temporaires et absents du fichier de préférences.
 
@@ -10,9 +12,10 @@ La session aria2 est sauvegardée dans `%LOCALAPPDATA%\BDM\session\aria2.session
 
 - Windows 10/11 x64.
 - .NET 8 SDK et Visual Studio avec les outils de développement WinUI / Windows App SDK.
+- Node.js 22 ou ultérieur pour construire et vérifier les extensions navigateur.
 - La restauration NuGet doit pouvoir accéder à `Microsoft.WindowsAppSDK`.
 
-## Validation de compilation sur Windows
+## Compilation et contrôles sur Windows
 
 Avec le SDK .NET 8 et une machine Windows 10/11 x64 :
 
@@ -20,13 +23,13 @@ Avec le SDK .NET 8 et une machine Windows 10/11 x64 :
 .\windows\verify-bidm.ps1 -Configuration Release
 ```
 
-Le workflow `.github/workflows/windows-bdm.yml` exécute la même restauration et compilation sur `windows-latest`, puis lance les contrôles du cœur applicatif :
+Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités du runtime aria2, crée le paquet, puis lance les contrôles fonctionnels. Le contrôle aria2 réel télécharge un fichier depuis un serveur HTTP local et vérifie progression, pause/reprise, suppression d’un transfert en pause et effacement de l’historique. Le smoke test du paquet vérifie le transfert jusqu’à la fin et la concordance des octets, après passage par le worker Edge et l’hôte Native Messaging. L’API navigateur y est simulée : aucun navigateur Edge/Chrome n’est lancé.
+
+Pour lancer seulement les contrôles cœur et aria2 avec un runtime local :
 
 ```powershell
-dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release
+dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release --runtime win-x64 -- --aria2-path C:\chemin\aria2\aria2c.exe
 ```
-
-Ils valident les contrats locaux simulés, pas le lancement interactif ni les transferts avec un vrai moteur aria2.
 
 ## Lancement interactif sur Windows
 
@@ -34,24 +37,23 @@ Ils valident les contrats locaux simulés, pas le lancement interactif ni les tr
 dotnet run --project windows/BIDM.Desktop/BIDM.Desktop.csproj -r win-x64
 ```
 
-La compilation et l’exécution de WinUI 3 sont spécifiques à Windows ; elles ne peuvent pas être vérifiées depuis le conteneur Linux utilisé ici.
+Le CI démarre l’application WinUI publiée et confirme qu’elle accepte une demande du pont et termine un téléchargement. Il ne remplace pas une vérification visuelle par un utilisateur sur le bureau Windows.
 
-## Extension et hôte natif Windows (préparatoire, non validé)
+## Extension et hôte natif Windows
 
-`BrowserMessageServer` démarre après l’initialisation du moteur. Le named pipe versionné est limité à l’utilisateur Windows courant ; les liens navigateur sont transmis à `Aria2DownloadService`, et restent refusés si aria2 n’est pas prêt. `windows/BIDM.BrowserHost` implémente le framing Native Messaging. Les scripts `windows/package-bdm.ps1`, `Install-BDM-BrowserHost.ps1` et `Uninstall-BDM-BrowserHost.ps1` préparent une installation de développement par utilisateur.
+`BrowserMessageServer` démarre après l’initialisation de l’application; le named pipe versionné est limité à l’utilisateur Windows courant. `windows/BIDM.BrowserHost` implémente le framing Native Messaging et relaie les liens vers BDM. Les scripts `windows/package-bdm.ps1`, `Install-BDM-BrowserHost.ps1` et `Uninstall-BDM-BrowserHost.ps1` produisent et enregistrent une installation de développement par utilisateur.
 
-Le pont, le service aria2 et les options RPC ne sont pas encore compilés ni testés sur Windows. `package-bdm.ps1` exige un dossier `-Aria2RuntimeDirectory` contenant `aria2c.exe` et ses DLL. Les extensions Chrome/Edge nécessitent leurs vrais identifiants ; Firefox n’a pas encore d’extension XPI signée. Il faut tester l’envoi navigateur, les transferts et les formats avec un build aria2 dont les capacités sont vérifiées.
+Les extensions Chrome/Edge nécessitent leurs vrais identifiants pour l’enregistrement Native Messaging. Firefox utilise l’identifiant de module déclaré dans l’extension, mais il n’y a pas encore d’extension XPI signée. Le transfert HTTP du paquet est intégré au CI; les autres protocoles nécessitent encore des tests de transfert dédiés avec les services/peers correspondants.
 
-Exemple de publication après avoir fourni un build aria2 x64 contrôlé :
+Exemple de publication après avoir fourni un build aria2 x64 vérifié :
 
 ```powershell
 .\windows\package-bdm.ps1 -Configuration Release -Aria2RuntimeDirectory C:\build\aria2\bin
 ```
 
-## Étapes suivantes
+## Étapes restantes
 
-1. Compiler BDM et l’hôte avec `windows/verify-bidm.ps1`, puis corriger les éventuelles erreurs de compilation WinUI/C#.
-2. Publier avec un build aria2 Windows vérifié, installer le pont, et tester dans Chrome, Edge et Firefox.
-3. Valider HTTP(S), FTP, SFTP, BitTorrent, Metalink, options de tâche, reprise, arrêt propre et rechargement de session sur Windows.
-4. Compléter le paquet Firefox signé et créer/tester un installateur Windows complet.
-5. Ne déclarer l’étape terminée qu’après ces tests de bout en bout.
+1. Charger et tester l’extension dans un vrai Edge/Chrome, avec les permissions Native Messaging et les identifiants définitifs.
+2. Vérifier visuellement les parcours WinUI et l’arrêt/rechargement de session.
+3. Tester des transferts FTP, SFTP, BitTorrent et Metalink avec des serveurs ou pairs contrôlés.
+4. Compléter l’extension Firefox signée et créer/tester un installateur Windows signé.

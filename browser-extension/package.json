@@ -5,6 +5,6 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs",
-    "check": "node --check background.js && node --check popup.js && node --check options.js && node --check build.mjs && node --check validate.mjs && node build.mjs && node validate.mjs"
+    "check": "node --check background.js && node --check popup.js && node --check options.js && node --check build.mjs && node --check validate.mjs && node --check test-native-flow.mjs && node build.mjs && node validate.mjs"
   }
 }

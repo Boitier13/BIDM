@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+
+const [backgroundPath, nativeHostPath, desktopPath, downloadUrl] = process.argv.slice(2);
+assert.ok(backgroundPath && nativeHostPath && desktopPath && downloadUrl, 'Expected background script, native host, desktop app and test URL.');
+
+class EventHook {
+  listeners = [];
+  addListener(listener) { this.listeners.push(listener); }
+  emit(...args) { for (const listener of this.listeners) listener(...args); }
+}
+
+let messageListener;
+const port = {
+  onMessage: new EventHook(),
+  onDisconnect: new EventHook(),
+  postMessage(message) {
+    const body = Buffer.from(JSON.stringify(message));
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(body.length);
+    host.stdin.write(Buffer.concat([header, body]));
+  },
+  disconnect() { host.stdin.end(); },
+};
+
+const host = spawn(nativeHostPath, ['--bdm-path', desktopPath], { stdio: ['pipe', 'pipe', 'pipe'] });
+const hostExit = new Promise(resolve => host.once('close', resolve));
+let output = Buffer.alloc(0);
+let replyReceived = false;
+host.stdout.on('data', chunk => {
+  output = Buffer.concat([output, chunk]);
+  while (output.length >= 4) {
+    const length = output.readUInt32LE(0);
+    if (length < 2 || length > 1024 * 1024) {
+      port.onDisconnect.emit();
+      host.kill();
+      return;
+    }
+    if (output.length < length + 4) return;
+    const body = output.subarray(4, length + 4);
+    output = output.subarray(length + 4);
+    try {
+      port.onMessage.emit(JSON.parse(body.toString('utf8')));
+      replyReceived = true;
+    } catch {
+      port.onDisconnect.emit();
+    }
+  }
+});
+host.on('close', () => {
+  if (!replyReceived) port.onDisconnect.emit();
+});
+
+const api = {
+  runtime: {
+    onInstalled: new EventHook(),
+    onStartup: new EventHook(),
+    onMessage: new EventHook(),
+    lastError: null,
+    connectNative(name) {
+      assert.equal(name, 'com.boitier.bdm');
+      return port;
+    },
+  },
+  contextMenus: {
+    async removeAll() {},
+    create() {},
+    onClicked: new EventHook(),
+  },
+  storage: { local: { async get(defaults) { return defaults; } } },
+};
+api.runtime.onMessage.addListener = listener => { messageListener = listener; };
+
+const context = {
+  chrome: api,
+  setTimeout,
+  clearTimeout,
+  URL,
+  Promise,
+  Error,
+  console,
+};
+vm.runInNewContext(await readFile(backgroundPath, 'utf8'), context, { filename: backgroundPath });
+assert.equal(typeof messageListener, 'function', 'Extension registered its toolbar-message handler.');
+
+async function withTimeout(promise, milliseconds, message) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const response = await withTimeout(
+  Promise.resolve(messageListener({ type: 'bdm-send-current', url: downloadUrl }, {})),
+  35000,
+  'Extension-to-native-host flow timed out.',
+);
+assert.equal(response?.ok, true, response?.error ?? 'Extension rejected the test URL.');
+assert.equal(response.response?.type, 'accepted');
+assert.equal(response.response?.accepted, true, response.response?.message ?? 'BDM rejected the native message.');
+
+const exitCode = await withTimeout(hostExit, 5000, 'Native host did not exit after replying.');
+assert.equal(exitCode, 0, `Native host exited with code ${exitCode}.`);
+console.log(JSON.stringify({ ok: true, message: response.response.message }));
