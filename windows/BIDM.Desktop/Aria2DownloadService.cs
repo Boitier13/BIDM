@@ -88,6 +88,13 @@ public sealed class Aria2DownloadService : IDownloadService, IAsyncDisposable
 
                 var name = SnapshotName(snapshot);
                 var source = SnapshotSource(snapshot);
+                var metadata = _metadataByGid.TryGetValue(gid, out var saved) ? saved : null;
+                if (metadata is not null)
+                {
+                    var generatedName = $"Téléchargement {gid[..Math.Min(8, gid.Length)]}";
+                    if (string.IsNullOrWhiteSpace(name) || name == generatedName) name = metadata.Name;
+                    if (source == "aria2") source = metadata.Source;
+                }
                 var originalUri = SnapshotUri(snapshot);
                 if (!string.IsNullOrWhiteSpace(originalUri)) _sourceUriByGid[gid] = originalUri;
                 var targetPath = SnapshotTargetPath(snapshot);
@@ -104,7 +111,6 @@ public sealed class Aria2DownloadService : IDownloadService, IAsyncDisposable
                 }
                 else
                 {
-                    var metadata = _metadataByGid.TryGetValue(gid, out var saved) ? saved : null;
                     item = new DownloadItem(
                         string.IsNullOrWhiteSpace(name) ? metadata?.Name ?? "Téléchargement aria2" : name,
                         string.IsNullOrWhiteSpace(source) ? metadata?.Source ?? "aria2" : source,
