@@ -218,8 +218,9 @@ internal static class Program
             var cancelUri = new Uri(new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/cancel.bin");
             await service.AddUriAsync(cancelUri.AbsoluteUri, downloadDirectory, new DownloadOptions(), startPaused: true);
             await service.RefreshAsync();
-            var cancelled = service.Items.Single(candidate => candidate.Name == "cancel.bin");
-            Assert(cancelled.Status == "En pause", "new aria2 transfer can be queued paused");
+            var cancelled = service.Items.SingleOrDefault(candidate => candidate.Status == "En pause")
+                ?? throw new InvalidOperationException($"Paused aria2 task is missing from the snapshot. Current tasks: {string.Join(", ", service.Items.Select(candidate => candidate.Name + ":" + candidate.Status + ":" + candidate.EngineId))}");
+            Assert(cancelled.Name == "cancel.bin", "paused task keeps its requested display name");
             await service.RemoveAsync(cancelled);
             Assert(service.Items.All(candidate => candidate.EngineId != cancelled.EngineId), "removing a paused transfer removes it from the live queue");
 
