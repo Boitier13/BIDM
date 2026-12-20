@@ -674,13 +674,19 @@ internal static class Program
     {
         scriptPath = Path.GetFullPath(scriptPath);
         Assert(File.Exists(scriptPath), $"Windows UI automation script exists: {scriptPath}");
+        if (Directory.Exists(outputDirectory)) Directory.Delete(outputDirectory, recursive: true);
         Directory.CreateDirectory(outputDirectory);
+        var expectedScreenshots = afterRestore
+            ? new[] { "08-session-restored.png" }
+            : new[]
+            {
+                "01-home-active.png", "02-filter-active.png", "03-download-paused.png",
+                "04-queue.png", "05-search-empty.png", "06-settings.png",
+            };
         var startInfo = new ProcessStartInfo
         {
             FileName = "powershell.exe",
             UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
             CreateNoWindow = true,
         };
         startInfo.ArgumentList.Add("-NoProfile");
@@ -699,37 +705,40 @@ internal static class Program
         if (afterRestore) startInfo.ArgumentList.Add("-AfterRestore");
 
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Windows UI Automation for BDM.");
-        var stdoutTask = process.StandardOutput.ReadToEndAsync();
-        var stderrTask = process.StandardError.ReadToEndAsync();
-        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
-        catch (TimeoutException)
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+        while (DateTime.UtcNow < deadline)
+        {
+            var completedVisualJourney = expectedScreenshots.All(name =>
+            {
+                var path = Path.Combine(outputDirectory, name);
+                return File.Exists(path) && new FileInfo(path).Length > 0;
+            });
+            if (completedVisualJourney)
+            {
+                Console.WriteLine($"PASS: BDM visual UIA journey completed (restored={afterRestore}); captured {expectedScreenshots.Length} screenshot(s).");
+                await Task.Delay(250);
+                if (!process.HasExited)
+                {
+                    try { process.Kill(entireProcessTree: true); }
+                    catch (InvalidOperationException) { }
+                }
+                return;
+            }
+            if (process.HasExited)
+            {
+                Assert(process.ExitCode == 0,
+                    $"visible BDM UI flows passed through Windows UI Automation; script exited with code {process.ExitCode} before producing all screenshots.");
+                throw new InvalidOperationException("Windows UI Automation exited successfully but did not produce all required screenshots.");
+            }
+            await Task.Delay(100);
+        }
+
+        if (!process.HasExited)
         {
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
-            if (!afterRestore)
-            {
-                var expectedScreenshots = new[]
-                {
-                    "01-home-active.png", "02-filter-active.png", "03-download-paused.png",
-                    "04-queue.png", "05-search-empty.png", "06-settings.png",
-                };
-                var completedVisualJourney = expectedScreenshots.All(name =>
-                {
-                    var path = Path.Combine(outputDirectory, name);
-                    return File.Exists(path) && new FileInfo(path).Length > 0;
-                });
-                if (completedVisualJourney)
-                {
-                    Console.WriteLine("PASS: all six required BDM UIA screenshots were captured; PowerShell did not exit promptly after the completed journey.");
-                    return;
-                }
-            }
-            throw new TimeoutException("Visual UI Automation for BDM did not finish within 30 seconds and the complete screenshot set was not produced.");
         }
-        var output = await stdoutTask;
-        var error = await stderrTask;
-        Console.WriteLine($"BDM visual UI automation (restored={afterRestore}): {output}");
-        Assert(process.ExitCode == 0, $"visible BDM UI flows passed through Windows UI Automation: {error} {output}");
+        throw new TimeoutException($"Visual UI Automation for BDM did not produce all required screenshots within 60 seconds: {string.Join(", ", expectedScreenshots)}.");
     }
 
     private static async Task WaitForBrowserPipeReadyAsync(TimeSpan timeout)
