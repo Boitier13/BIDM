@@ -40,6 +40,12 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup Chrome for Testing
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@48483d551c22a1fe6154c6a195ccc6d5773dc8c4
+        with:
+          chrome-version: stable
+
       - name: Setup Python for the loopback SFTP test server
         uses: actions/setup-python@v5
         with:
@@ -112,12 +118,8 @@ jobs:
           )
           $edgeBrowser = $edgeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $edgeBrowser) { throw "A real Microsoft Edge executable was not found on the Windows runner." }
-          $chromeCandidates = @(
-            (Join-Path ${env:ProgramFiles(x86)} "Google\Chrome\Application\chrome.exe"),
-            (Join-Path $env:ProgramFiles "Google\Chrome\Application\chrome.exe")
-          )
-          $chromeBrowser = $chromeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-          if (-not $chromeBrowser) { throw "A real Google Chrome executable was not found on the Windows runner." }
+          $chromeBrowser = "${{ steps.setup-chrome.outputs.chrome-path }}"
+          if (-not (Test-Path -LiteralPath $chromeBrowser)) { throw "Chrome for Testing executable was not found: $chromeBrowser" }
           $arguments = @(
             "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
             "--configuration", "Release", "--runtime", "win-x64", "--",
