@@ -18,7 +18,8 @@
                 <CheckBox Content="{x:Bind DisplayText}"
                           IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
                           Padding="4,3"
-                          AutomationProperties.Name="{x:Bind DisplayText}" />
+                          AutomationProperties.Name="{x:Bind DisplayText}"
+                          AutomationProperties.AutomationId="{x:Bind AutomationId}" />
             </DataTemplate>
         </Grid.Resources>
         <Grid.RowDefinitions>

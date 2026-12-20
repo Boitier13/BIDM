@@ -17,6 +17,7 @@ public sealed class TorrentFileSelectionItem : INotifyPropertyChanged
     public int Index { get; }
     public long Length { get; }
     public string DisplayText { get; }
+    public string AutomationId => $"Bdm.TorrentFile.{Index}";
 
     public bool IsSelected
     {

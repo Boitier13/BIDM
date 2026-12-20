@@ -160,6 +160,7 @@ public sealed partial class MainWindow : Window
         navigation.Children.Add(HomeNav);
         navigation.Children.Add(QueueNav);
         var torrent = UiButton("Torrent / Metalink");
+        SetAutomationId(torrent, "Bdm.Torrent");
         torrent.Click += Torrent_Click;
         navigation.Children.Add(torrent);
         var pauseAll = UiButton("Tout mettre en pause");
@@ -982,7 +983,9 @@ public sealed partial class MainWindow : Window
             MaxHeight = 340,
             MinHeight = 120,
         };
+        SetAutomationId(fileList, "Bdm.TorrentFileList");
         AutomationProperties.SetName(fileList, "Fichiers contenus dans le torrent");
+        SetAutomationId(selectedSize, "Bdm.TorrentSelectionSummary");
         var content = new StackPanel { Spacing = 8 };
         content.Children.Add(new TextBlock { Text = $"Choisissez les fichiers à télécharger depuis « {torrentName} ». Tout est sélectionné par défaut.", TextWrapping = TextWrapping.Wrap });
         content.Children.Add(fileList);

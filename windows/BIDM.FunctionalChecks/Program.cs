@@ -706,7 +706,12 @@ internal static class Program
 
             var downloadName = Path.GetFileName(new Uri(httpServer.Url).AbsolutePath);
             if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory))
-                await RunUiAutomationScriptAsync(uiAutomationScript, desktopProcess.Id, downloadName, downloads, uiArtifactDirectory, afterRestore: false);
+            {
+                var uiTorrentPath = Path.Combine(root, "ui-multi-file.torrent");
+                var uiTorrent = BuildMultiFileTorrent(new byte[] { 1, 2, 3, 4 }, new byte[] { 5, 6, 7 }, "http://127.0.0.1:1/announce");
+                await File.WriteAllBytesAsync(uiTorrentPath, uiTorrent);
+                await RunUiAutomationScriptAsync(uiAutomationScript, desktopProcess.Id, downloadName, downloads, uiTorrentPath, uiArtifactDirectory, afterRestore: false);
+            }
             else
                 Console.WriteLine("Visual UIA journey skipped (no --ui-automation-script and --ui-artifact-directory supplied).");
 
@@ -807,7 +812,7 @@ internal static class Program
     }
 
     private static async Task RunUiAutomationScriptAsync(string scriptPath, int processId, string downloadName, string downloadFolder,
-        string outputDirectory, bool afterRestore)
+        string torrentPath, string outputDirectory, bool afterRestore)
     {
         scriptPath = Path.GetFullPath(scriptPath);
         Assert(File.Exists(scriptPath), $"Windows UI automation script exists: {scriptPath}");
@@ -819,6 +824,7 @@ internal static class Program
             {
                 "01-home-active.png", "02-filter-active.png", "03-download-paused.png",
                 "04-queue.png", "05-search-empty.png", "06-settings.png",
+                "07-torrent-file-selection.png", "07-torrent-file-selection-updated.png",
             };
         var startInfo = new ProcessStartInfo
         {
@@ -837,6 +843,8 @@ internal static class Program
         startInfo.ArgumentList.Add(downloadName);
         startInfo.ArgumentList.Add("-DownloadFolder");
         startInfo.ArgumentList.Add(downloadFolder);
+        startInfo.ArgumentList.Add("-TorrentPath");
+        startInfo.ArgumentList.Add(torrentPath);
         startInfo.ArgumentList.Add("-OutputDirectory");
         startInfo.ArgumentList.Add(outputDirectory);
         if (afterRestore) startInfo.ArgumentList.Add("-AfterRestore");
@@ -845,27 +853,18 @@ internal static class Program
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
         while (DateTime.UtcNow < deadline)
         {
-            var completedVisualJourney = expectedScreenshots.All(name =>
-            {
-                var path = Path.Combine(outputDirectory, name);
-                return File.Exists(path) && new FileInfo(path).Length > 0;
-            });
-            if (completedVisualJourney)
-            {
-                Console.WriteLine($"PASS: BDM visual UIA journey completed (restored={afterRestore}); captured {expectedScreenshots.Length} screenshot(s).");
-                await Task.Delay(250);
-                if (!process.HasExited)
-                {
-                    try { process.Kill(entireProcessTree: true); }
-                    catch (InvalidOperationException) { }
-                }
-                return;
-            }
             if (process.HasExited)
             {
                 Assert(process.ExitCode == 0,
-                    $"visible BDM UI flows passed through Windows UI Automation; script exited with code {process.ExitCode} before producing all screenshots.");
-                throw new InvalidOperationException("Windows UI Automation exited successfully but did not produce all required screenshots.");
+                    $"visible BDM UI flows passed through Windows UI Automation; script exited with code {process.ExitCode}.");
+                var completedVisualJourney = expectedScreenshots.All(name =>
+                {
+                    var path = Path.Combine(outputDirectory, name);
+                    return File.Exists(path) && new FileInfo(path).Length > 0;
+                });
+                Assert(completedVisualJourney, "Windows UI Automation exited successfully and produced every required screenshot.");
+                Console.WriteLine($"PASS: BDM visual UIA journey completed (restored={afterRestore}); captured {expectedScreenshots.Length} screenshot(s).");
+                return;
             }
             await Task.Delay(100);
         }

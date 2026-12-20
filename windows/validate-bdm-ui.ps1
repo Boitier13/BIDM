@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory = $true)][int]$ProcessId,
     [Parameter(Mandatory = $true)][string]$DownloadName,
     [Parameter(Mandatory = $true)][string]$DownloadFolder,
+    [Parameter(Mandatory = $true)][string]$TorrentPath,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [switch]$AfterRestore
 )
@@ -23,7 +24,23 @@ function Find-ById([string]$automationId) {
     $condition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
         $automationId)
-    return $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($null -ne $element) { return $element }
+    return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Find-ByName([string]$name) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty,
+        $name)
+    $element = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    if ($null -ne $element) { return $element }
+    return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Click-ByName([string]$name) {
+    $element = Wait-For { Find-ByName $name } "BDM UI is missing a visible control named '$name'."
+    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
 function Wait-For([scriptblock]$predicate, [string]$message, [int]$timeoutSeconds = 15) {
@@ -146,5 +163,71 @@ if ($folder.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     throw 'The settings page does not show the configured download folder.'
 }
 Save-WindowScreenshot '06-settings.png'
-Write-Output "PASS: visible BDM home, active filter, pause/resume, search, queue and settings flows; download folder is '$DownloadFolder'."
+
+# Exercise the real local-torrent import flow and inspect the multi-file selection dialog.
+Click-Element 'Bdm.Torrent'
+$chooseTorrent = Wait-For { Find-ByName 'Choisir un fichier…' } 'The torrent dialog did not expose its local-file picker action.'
+$chooseTorrent.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+$desktopRoot = [System.Windows.Automation.AutomationElement]::RootElement
+$fileNameCondition = [System.Windows.Automation.PropertyCondition]::new(
+    [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+    '1001')
+$fileNameInput = $null
+try {
+    $fileNameInput = Wait-For {
+        $element = $desktopRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $fileNameCondition)
+        if ($null -ne $element) { $element } else { $null }
+    } 'Windows file picker did not expose its file-name input.' 4
+}
+catch { }
+$openedPickerFile = $false
+if ($null -ne $fileNameInput) {
+    try {
+        $fileNameInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([System.IO.Path]::GetFullPath($TorrentPath))
+        $openButton = $null
+        try {
+            $openButton = Wait-For {
+                $open = Find-ByName 'Open'
+                if ($null -eq $open) { $open = Find-ByName 'Ouvrir' }
+                $open
+            } 'Windows file picker did not expose its Open button.' 4
+        }
+        catch { }
+        if ($null -ne $openButton) {
+            $openButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+            $openedPickerFile = $true
+        }
+    }
+    catch { }
+}
+if (-not $openedPickerFile) {
+    [System.Windows.Forms.SendKeys]::SendWait('%n')
+    [System.Windows.Forms.SendKeys]::SendWait([System.IO.Path]::GetFullPath($TorrentPath))
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+}
+
+$firstTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.1' } 'Torrent selection dialog did not show the first file.'
+$secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'
+$firstToggle = $firstTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+$secondToggle = $secondTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+if ($firstToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On -or
+    $secondToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+    throw 'Every file in the torrent should be selected by default.'
+}
+$summary = Wait-For { Find-ById 'Bdm.TorrentSelectionSummary' } 'Torrent selection dialog did not expose the selected-size summary.'
+if ($summary.Current.Name -notmatch '2 fichier') { throw "Initial torrent summary is unexpected: '$($summary.Current.Name)'." }
+Save-WindowScreenshot '07-torrent-file-selection.png'
+$firstToggle.Toggle()
+$null = Wait-For {
+    $currentFirst = Find-ById 'Bdm.TorrentFile.1'
+    $currentSecond = Find-ById 'Bdm.TorrentFile.2'
+    $currentSummary = Find-ById 'Bdm.TorrentSelectionSummary'
+    if ($currentFirst.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off -and
+        $currentSecond.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On -and
+        $currentSummary.Current.Name -match '1 fichier') { $currentSummary } else { $null }
+} 'Unchecking one torrent file did not update the selected count or leave the other file selected.'
+$summary = Find-ById 'Bdm.TorrentSelectionSummary'
+Save-WindowScreenshot '07-torrent-file-selection-updated.png'
+Click-ByName 'Annuler'
+Write-Output "PASS: visible BDM home, active filter, pause/resume, search, queue, settings and multi-file torrent selection flows; download folder is '$DownloadFolder'."
 exit 0
