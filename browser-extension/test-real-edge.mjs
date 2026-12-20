@@ -98,12 +98,9 @@ try {
     socket.addEventListener('error', reject, { once: true });
   });
   let nextId = 1;
-  let executionContextId;
   const pending = new Map();
   socket.addEventListener('message', event => {
     const response = JSON.parse(event.data.toString());
-    if (response.method === 'Runtime.executionContextCreated' && response.params.context.auxData?.type === 'default')
-      executionContextId = response.params.context.id;
     if (!response.id || !pending.has(response.id)) return;
     const { resolve, reject } = pending.get(response.id);
     pending.delete(response.id);
@@ -117,11 +114,9 @@ try {
   });
 
   await command('Runtime.enable');
-  await waitFor(() => executionContextId, 15000, 'Edge did not create an execution context for the extension service worker.');
   await waitFor(async () => {
     const state = await command('Runtime.evaluate', {
       expression: 'typeof chrome !== "undefined" && !!chrome.runtime && typeof chrome.runtime.connectNative === "function"',
-      contextId: executionContextId,
       returnByValue: true,
     });
     return state.result?.value === true;
@@ -138,7 +133,7 @@ try {
       port.postMessage({version:1,type:'add-downloads',source:'toolbar',urls:[${JSON.stringify(extensionUrl)}]});
     } catch (error) { finish(reject, error); }
   })))()`;
-  const evaluation = await command('Runtime.evaluate', { expression, contextId: executionContextId, awaitPromise: true, returnByValue: true });
+  const evaluation = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (evaluation.exceptionDetails) throw new Error(evaluation.exceptionDetails.text || 'Edge Native Messaging evaluation failed.');
   const response = JSON.parse(evaluation.result.value);
   assert.equal(response?.type, 'accepted', response?.message ?? 'Edge extension did not receive a successful native-host reply.');
