@@ -598,6 +598,7 @@ internal static class Program
                 UseShellExecute = false,
             };
             desktopStartInfo.Environment["LOCALAPPDATA"] = profile;
+            Console.WriteLine($"Hosted WinUI launch context: sessionId={Process.GetCurrentProcess().SessionId}, userInteractive={Environment.UserInteractive}, currentDirectory={Environment.CurrentDirectory}, profile={profile}.");
             desktopProcess = Process.Start(desktopStartInfo) ?? throw new InvalidOperationException("Could not start the published BDM desktop process.");
             Console.WriteLine($"Started published BDM directly for live smoke test: pid={desktopProcess.Id}.");
             var windowTitle = await WaitForVisibleMainWindowAsync(desktopProcess, Path.Combine(profile, "BDM", "logs", "desktop-startup.log"), TimeSpan.FromSeconds(30));
