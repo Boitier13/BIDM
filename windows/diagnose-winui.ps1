@@ -74,14 +74,19 @@ if ($probeRestoreCode -eq 0) {
     $probeStderr = Join-Path $env:RUNNER_TEMP "winui-probe-build.stderr.txt"
     $dotnetPath = (Get-Command dotnet).Source
     $probeArguments = 'build "{0}" --configuration Release --runtime win-x64 --no-restore' -f $probeProject
-    $probeProcess = Start-Process -FilePath $dotnetPath -ArgumentList $probeArguments -WorkingDirectory $probeDirectory -Wait -PassThru -NoNewWindow -RedirectStandardOutput $probeStdout -RedirectStandardError $probeStderr
-    Write-Output "::error title=WinUI probe::build exit=$($probeProcess.ExitCode)"
-    foreach ($path in @($probeStdout, $probeStderr)) {
-        if (Test-Path $path) {
-            foreach ($line in Get-Content $path | Where-Object { $_ -match '(?i)(error|failed|succeeded|MSB3073)' } | Select-Object -Last 20) {
-                $safe = $line -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
-                Write-Output "::error title=WinUI probe output::$safe"
+    try {
+        $probeProcess = Start-Process -FilePath $dotnetPath -ArgumentList $probeArguments -WorkingDirectory $probeDirectory -Wait -PassThru -NoNewWindow -RedirectStandardOutput $probeStdout -RedirectStandardError $probeStderr
+        Write-Output "::error title=WinUI probe::build exit=$($probeProcess.ExitCode)"
+        foreach ($path in @($probeStdout, $probeStderr)) {
+            if (Test-Path $path) {
+                foreach ($line in Get-Content $path | Where-Object { $_ -match '(?i)(error|failed|succeeded|MSB3073)' } | Select-Object -Last 20) {
+                    $safe = $line -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+                    Write-Output "::error title=WinUI probe output::$safe"
+                }
             }
         }
+    }
+    catch {
+        Write-Output "::error title=WinUI probe::build diagnostic threw $($_.Exception.GetType().FullName): $($_.Exception.Message)"
     }
 }
