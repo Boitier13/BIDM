@@ -19,7 +19,7 @@ function Invoke-DotNet([string[]]$Arguments) {
         else {
             $diagnostics = @($output | Where-Object { $_.ToString() -match '(?i)(error|failed|NU\d{4})' })
             if ($diagnostics.Count -eq 0) { $diagnostics = @($output | Select-Object -Last 25) }
-        } }
+        }
         foreach ($line in $diagnostics) {
             $message = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
             Write-Output "::error title=dotnet failed::$message"
