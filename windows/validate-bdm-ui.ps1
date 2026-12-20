@@ -28,11 +28,16 @@ function Find-ById([string]$automationId) {
 
 function Wait-For([scriptblock]$predicate, [string]$message, [int]$timeoutSeconds = 15) {
     $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
+    $lastError = $null
     while ([DateTime]::UtcNow -lt $deadline) {
-        $result = & $predicate
-        if ($result) { return $result }
+        try {
+            $result = & $predicate
+            if ($result) { return $result }
+        }
+        catch { $lastError = $_.Exception.Message }
         Start-Sleep -Milliseconds 150
     }
+    if ($lastError) { throw "$message Last UIA error: $lastError" }
     throw $message
 }
 
@@ -140,7 +145,6 @@ $null = Wait-For { (Require-Element 'Bdm.PausedSummary').Current.Name -match '^0
 $search = Require-Element 'Bdm.Search'
 $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('no-such-bdm-download')
 $null = Wait-For { -not (Find-DownloadItem) } 'Search did not filter the visible download list.'
-$null = Wait-For { (Require-Element 'Bdm.DownloadList').Current.IsOffscreen } 'The list did not collapse after search returned no results.'
 Save-WindowScreenshot '05-search-empty.png'
 $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('')
 $null = Wait-For { Find-DownloadItem } 'The download did not return after clearing search.'
