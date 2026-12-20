@@ -16,7 +16,7 @@ public sealed partial class XamlProbeWindow : Window
         }
         catch (Exception exception)
         {
-            App.WriteStartupDiagnostic($"Minimal dynamic XAML failed: {exception}");
+            App.WriteStartupDiagnostic($"Minimal dynamic XAML failed: {App.DescribeStartupException(exception)}");
             throw;
         }
     }

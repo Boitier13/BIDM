@@ -12,7 +12,7 @@ public partial class App : Application
 
     public App()
     {
-        UnhandledException += (_, eventArgs) => WriteStartupDiagnostic($"Unhandled WinUI exception: {DescribeException(eventArgs.Exception)}");
+        UnhandledException += (_, eventArgs) => WriteStartupDiagnostic($"Unhandled WinUI exception: {DescribeStartupException(eventArgs.Exception)}");
         WriteStartupDiagnostic("App constructor entered; loading App.xaml.");
         try
         {
@@ -54,7 +54,7 @@ public partial class App : Application
         _window.Activate();
     }
 
-    private static string DescribeException(Exception exception)
+    internal static string DescribeStartupException(Exception exception)
     {
         var details = new List<string>();
         foreach (var propertyName in new[] { "LineNumber", "LinePosition", "SourceUri", "BaseUri", "InnerException" })
