@@ -194,7 +194,8 @@ internal static class Program
                 await Task.Delay(100);
             }
             Assert(item?.Status == "En cours", "real aria2 transfer becomes active");
-            await service.ToggleAsync(item!);
+            var downloadGid = item!.EngineId ?? throw new InvalidOperationException("Active aria2 task has no GID.");
+            await service.ToggleAsync(item);
             Assert(item!.Status == "En pause", "active aria2 transfer pauses");
             await service.ToggleAsync(item);
             Assert(item.Status == "En cours", "paused aria2 transfer resumes");
@@ -203,7 +204,8 @@ internal static class Program
             while (DateTime.UtcNow < deadline && item.Status != "Terminé")
             {
                 await service.RefreshAsync();
-                item = service.Items.Single(candidate => candidate.Name == "sample.bin");
+                item = service.Items.SingleOrDefault(candidate => candidate.EngineId == downloadGid)
+                    ?? throw new InvalidOperationException($"aria2 task {downloadGid} disappeared during resume. Current tasks: {string.Join(", ", service.Items.Select(candidate => candidate.Name + ":" + candidate.Status + ":" + candidate.EngineId))}");
                 if (item.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a download error: {item.ErrorMessage}");
                 if (item.Status != "Terminé") await Task.Delay(150);
             }
