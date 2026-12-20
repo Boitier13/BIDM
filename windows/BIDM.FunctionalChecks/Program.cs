@@ -493,7 +493,8 @@ internal static class Program
                     try { selectedContent = await File.ReadAllBytesAsync(selectedPath); break; }
                     catch (IOException) { await Task.Delay(100); }
                 }
-                Assert(selectedContent is not null && selectedContent.SequenceEqual(selectedBytes), "selected multi-file torrent payload matches its advertised piece data");
+                Assert(selectedContent is not null && selectedContent.SequenceEqual(selectedBytes),
+                    $"selected multi-file torrent payload matches its advertised piece data; expected={Convert.ToHexString(selectedBytes)}, actual={(selectedContent is null ? "unreadable" : Convert.ToHexString(selectedContent))}");
                 Assert(!File.Exists(unselectedPath), "unselected torrent files are not written to disk");
                 Assert(selectionTracker.PeerOffers > 0, "the selected-file torrent was retrieved from the controlled BitTorrent peer");
             }
