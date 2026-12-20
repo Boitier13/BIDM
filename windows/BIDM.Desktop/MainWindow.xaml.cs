@@ -33,20 +33,42 @@ public sealed partial class MainWindow : Window
     private static SolidColorBrush UiBrush(byte red, byte green, byte blue) =>
         new(ColorHelper.FromArgb(255, red, green, blue));
 
+    private static FontFamily UiFont()
+    {
+        try { return new FontFamily("ms-appx:///Assets/Nunito/Nunito-Variable.ttf#Nunito"); }
+        catch { return new FontFamily("Segoe UI"); }
+    }
+
     private static TextBlock UiText(string text, double size = 14, bool strong = false) => new()
     {
         Text = text,
+        FontFamily = UiFont(),
         FontSize = size,
         FontWeight = strong ? FontWeights.ExtraBold : FontWeights.Normal,
         Foreground = UiBrush(237, 246, 252),
         TextTrimming = TextTrimming.CharacterEllipsis,
     };
 
+    private static void ApplyButtonStyle(Button button, string styleKey)
+    {
+        var isFilter = styleKey.StartsWith("Filter", StringComparison.Ordinal);
+        var selected = styleKey is "AccentButtonStyle" or "SelectedNavButtonStyle" or "FilterSelectedButtonStyle";
+        button.MinHeight = isFilter ? 27 : 30;
+        button.Padding = isFilter ? new Thickness(10, 0, 10, 0) : new Thickness(10, 0, 10, 0);
+        button.FontFamily = UiFont();
+        button.FontSize = 13;
+        button.FontWeight = FontWeights.ExtraBold;
+        button.CornerRadius = isFilter ? new CornerRadius(7) : new CornerRadius(8);
+        button.BorderThickness = isFilter && !selected ? new Thickness(0) : new Thickness(1);
+        button.Background = selected ? UiBrush(7, 137, 215) : UiBrush(12, 41, 71);
+        button.Foreground = selected ? UiBrush(255, 255, 255) : UiBrush(216, 231, 243);
+        button.BorderBrush = selected ? UiBrush(8, 127, 201) : UiBrush(36, 81, 116);
+    }
+
     private static Button UiButton(string text, string styleKey = "OutlineButtonStyle")
     {
         var button = new Button { Content = text, Margin = new Thickness(3) };
-        try { button.Style = Application.Current.Resources[styleKey] as Style; }
-        catch (KeyNotFoundException) { }
+        ApplyButtonStyle(button, styleKey);
         return button;
     }
 
@@ -558,9 +580,9 @@ public sealed partial class MainWindow : Window
         QueuePage.Visibility = page == "queue" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPage.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
 
-        HomeNav.Style = (Style)Application.Current.Resources[page == "home" ? "SelectedNavButtonStyle" : "OutlineButtonStyle"];
-        QueueNav.Style = (Style)Application.Current.Resources[page == "queue" ? "SelectedNavButtonStyle" : "OutlineButtonStyle"];
-        SettingsNav.Style = (Style)Application.Current.Resources[page == "settings" ? "SelectedNavButtonStyle" : "OutlineButtonStyle"];
+        ApplyButtonStyle(HomeNav, page == "home" ? "SelectedNavButtonStyle" : "OutlineButtonStyle");
+        ApplyButtonStyle(QueueNav, page == "queue" ? "SelectedNavButtonStyle" : "OutlineButtonStyle");
+        ApplyButtonStyle(SettingsNav, page == "settings" ? "SelectedNavButtonStyle" : "OutlineButtonStyle");
         if (page == "home") RefreshList();
         if (page == "queue") RefreshQueue();
     }
@@ -574,7 +596,7 @@ public sealed partial class MainWindow : Window
         if (sender is not Button button || button.Tag is not string key) return;
         _filter = key;
         foreach (var filter in FindFilterButtons())
-            filter.Style = (Style)Application.Current.Resources[filter.Tag?.ToString() == key ? "FilterSelectedButtonStyle" : "FilterButtonStyle"];
+            ApplyButtonStyle(filter, filter.Tag?.ToString() == key ? "FilterSelectedButtonStyle" : "FilterButtonStyle");
         RefreshList();
     }
 
@@ -610,7 +632,7 @@ public sealed partial class MainWindow : Window
             TextWrapping = TextWrapping.Wrap,
         };
         var destination = new TextBox { Text = DownloadFolderBox.Text, PlaceholderText = "Téléchargements" };
-        var browse = new Button { Content = "Parcourir…", Style = (Style)Application.Current.Resources["OutlineButtonStyle"] };
+        var browse = UiButton("Parcourir…");
         browse.Click += async (_, _) =>
         {
             var folder = await PickFolderAsync();
@@ -885,7 +907,7 @@ public sealed partial class MainWindow : Window
     private void UpdateFilterButtons()
     {
         foreach (var filter in FindFilterButtons())
-            filter.Style = (Style)Application.Current.Resources[filter.Tag?.ToString() == _filter ? "FilterSelectedButtonStyle" : "FilterButtonStyle"];
+            ApplyButtonStyle(filter, filter.Tag?.ToString() == _filter ? "FilterSelectedButtonStyle" : "FilterButtonStyle");
     }
 
     private async void ToggleDownload_Click(object sender, RoutedEventArgs e)
