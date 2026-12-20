@@ -51,12 +51,16 @@ async def main() -> None:
     args.event_file.parent.mkdir(parents=True, exist_ok=True)
     args.event_file.write_text("", encoding="utf-8")
 
-    host_key = asyncssh.generate_private_key("ssh-ed25519")
+    host_key = asyncssh.generate_private_key("ssh-rsa", key_size=2048)
     server = await asyncssh.create_server(
         lambda: TestSSHServer(args.event_file),
         "127.0.0.1",
         0,
         server_host_keys=[host_key],
+        server_host_key_algs=["rsa-sha2-256", "rsa-sha2-512", "ssh-rsa"],
+        kex_algs=["diffie-hellman-group14-sha1", "diffie-hellman-group14-sha256"],
+        encryption_algs=["aes128-ctr", "aes256-ctr"],
+        mac_algs=["hmac-sha1", "hmac-sha2-256"],
         sftp_factory=lambda channel: TestSFTPServer(channel, str(args.root), args.event_file),
     )
     args.ready_file.write_text(json.dumps({"port": server.get_port()}), encoding="utf-8")
