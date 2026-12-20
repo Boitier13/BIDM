@@ -78,7 +78,6 @@ function Save-WindowScreenshot([string]$name) {
 }
 
 function Find-DownloadItem([string]$listId = 'Bdm.DownloadList') {
-    $list = Require-Element $listId
     $nameCondition = [System.Windows.Automation.PropertyCondition]::new(
         [System.Windows.Automation.AutomationElement]::NameProperty,
         $DownloadName)
@@ -87,7 +86,9 @@ function Find-DownloadItem([string]$listId = 'Bdm.DownloadList') {
         [System.Windows.Automation.ControlType]::ListItem)
     $condition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.Condition[]]@($nameCondition, $typeCondition))
-    return $list.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+    $list = Find-ById $listId
+    if ($null -ne $list) { return $list.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition) }
+    return $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
 function Select-Download([string]$listId = 'Bdm.DownloadList') {
