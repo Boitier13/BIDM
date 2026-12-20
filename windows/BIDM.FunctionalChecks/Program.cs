@@ -413,6 +413,7 @@ internal static class Program
         new Random(2718).NextBytes(content);
         await using var httpServer = new LocalFileServer(content, TimeSpan.FromMilliseconds(2));
         Process? node = null;
+        Process? desktopProcess = null;
 
         try
         {
@@ -423,6 +424,15 @@ internal static class Program
                 DownloadDirectory = downloads,
                 MaxConcurrentDownloads = 2,
             }));
+
+            desktopProcess = Process.Start(new ProcessStartInfo
+            {
+                FileName = desktopPath,
+                WorkingDirectory = Path.GetDirectoryName(desktopPath)!,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            }) ?? throw new InvalidOperationException("Could not start the published BDM desktop process.");
+            Console.WriteLine($"Started published BDM directly for live smoke test: pid={desktopProcess.Id}.");
 
             var startInfo = new ProcessStartInfo
             {
@@ -454,7 +464,8 @@ internal static class Program
 
             var output = await stdoutTask;
             var errorOutput = await stderrTask;
-            var desktopDiagnostics = DescribePublishedDesktopProcesses(desktopPath);
+            var desktopDiagnostics = DescribePublishedDesktopProcesses(desktopPath, desktopProcess);
+            Console.WriteLine($"Live desktop process diagnostic: {desktopDiagnostics}");
             Assert(node.ExitCode == 0, $"extension-to-native-host launch succeeded: {errorOutput} {output} Desktop process diagnostic: {desktopDiagnostics}");
             using (var result = JsonDocument.Parse(output))
                 Assert(result.RootElement.GetProperty("ok").GetBoolean(), "packaged browser flow was accepted by BDM");
@@ -477,15 +488,25 @@ internal static class Program
                 catch (TimeoutException) { }
             }
             await StopPublishedDesktopAsync(desktopPath);
+            desktopProcess?.Dispose();
             try { Directory.Delete(root, recursive: true); }
             catch (DirectoryNotFoundException) { }
         }
     }
 
-    private static string DescribePublishedDesktopProcesses(string desktopPath)
+    private static string DescribePublishedDesktopProcesses(string desktopPath, Process? launchedProcess)
     {
         var expectedPath = Path.GetFullPath(desktopPath);
         var descriptions = new List<string>();
+        if (launchedProcess is not null)
+        {
+            try
+            {
+                var state = launchedProcess.HasExited ? $"exited, exitCode={launchedProcess.ExitCode}" : "running";
+                descriptions.Add($"test-launched pid={launchedProcess.Id}, state={state}");
+            }
+            catch (InvalidOperationException) { descriptions.Add("test-launched process state unavailable"); }
+        }
         foreach (var process in Process.GetProcessesByName("BDM"))
         {
             using (process)
