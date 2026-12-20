@@ -2,7 +2,7 @@
 
 Projet WinUI 3/XAML ciblant Windows 10/11. `MainWindow` consomme `IDownloadService`; `Aria2DownloadService` est maintenant l’implémentation par défaut et traduit les commandes/snapshots vers le processus aria2 supervisé et son RPC loopback authentifié. L’ajout HTTP(S), FTP/SFTP, magnet, fichiers `.torrent`, Metalink, pause/reprise, réordonnancement, suppression, limites de débit et simultanéité ont un chemin d’exécution vers aria2. `DemoDownloadService` reste disponible pour les tests visuels injectés, mais n’est plus le service par défaut.
 
-Cette intégration C# est **préparée mais non compilée ni validée en exécution** dans l’environnement actuel. Le binaire Windows et ses DLL doivent être fournis dans `aria2/` à côté de `BDM.exe`; sans eux l’application indique le moteur indisponible et n’accepte pas les demandes du navigateur. aria2 interprète les fichiers torrent/Metalink et gère la reprise, selon les protocoles activés dans son build. Le code seul ne prouve pas que le binaire fourni prend en charge FTP/SFTP, BitTorrent ou Metalink.
+L’application et l’hôte navigateur compilent sur le runner Windows. Le workflow exécute aussi des contrôles fonctionnels du stockage des préférences, des options de téléchargement, du client JSON-RPC contre un faux serveur local et du pont Named Pipe. **Ces contrôles ne remplacent pas un test avec aria2 réel ni le lancement interactif de WinUI.** Le binaire Windows aria2 et ses DLL doivent encore être fournis dans `aria2/` à côté de `BDM.exe`; sans eux l’application indique le moteur indisponible et n’accepte pas les demandes du navigateur. aria2 interprète les fichiers torrent/Metalink et gère la reprise selon les protocoles activés dans son build. Les capacités du binaire fourni restent à vérifier.
 
 La session aria2 est sauvegardée dans `%LOCALAPPDATA%\BDM\session\aria2.session`; les préférences non secrètes restent dans `%LOCALAPPDATA%\BDM\config\settings.json`. L’ancien instantané de démonstration `ui-session.json` n’est pas la source de vérité du service aria2. Les secrets RPC sont temporaires et absents du fichier de préférences.
 
@@ -20,7 +20,13 @@ Avec le SDK .NET 8 et une machine Windows 10/11 x64 :
 .\windows\verify-bidm.ps1 -Configuration Release
 ```
 
-Le workflow `.github/workflows/windows-bdm.yml` exécute la même restauration et compilation sur `windows-latest`, à chaque changement pertinent et sur demande. Cette étape valide le build WinUI, pas le lancement interactif ni les transferts aria2.
+Le workflow `.github/workflows/windows-bdm.yml` exécute la même restauration et compilation sur `windows-latest`, puis lance les contrôles du cœur applicatif :
+
+```powershell
+dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release
+```
+
+Ils valident les contrats locaux simulés, pas le lancement interactif ni les transferts avec un vrai moteur aria2.
 
 ## Lancement interactif sur Windows
 

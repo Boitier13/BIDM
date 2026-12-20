@@ -28,11 +28,16 @@ jobs:
           dotnet-version: 8.0.x
 
       - name: Restore and compile BDM and browser host
+        id: compile
         shell: pwsh
         run: .\windows\verify-bidm.ps1 -Configuration Release
 
+      - name: Run application-core functional checks
+        shell: pwsh
+        run: dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release
+
       - name: Diagnose WinUI XAML compiler failure
-        if: failure()
+        if: steps.compile.outcome == 'failure'
         shell: pwsh
         continue-on-error: true
         run: .\windows\diagnose-winui.ps1
