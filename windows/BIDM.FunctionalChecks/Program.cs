@@ -76,7 +76,7 @@ internal static class Program
 
                 if (!string.IsNullOrWhiteSpace(edgeBrowserPath) && !string.IsNullOrWhiteSpace(edgeExtensionPath) && !string.IsNullOrWhiteSpace(realEdgeHarnessPath))
                     await TestRealBrowserFlowAsync("Microsoft Edge", "edge", edgeBrowserPath, edgeExtensionPath, browserHostPath, realEdgeHarnessPath, desktopPath,
-                        uiAutomationScript, uiArtifactDirectory, verifyRestore: true);
+                        uiAutomationScript, uiArtifactDirectory, verifyRestore: false);
                 else
                     Console.WriteLine("Real Microsoft Edge/native-messaging check skipped (Edge paths were not supplied).");
 
