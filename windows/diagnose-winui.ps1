@@ -2,6 +2,64 @@ $ErrorActionPreference = "Continue"
 $PSNativeCommandUseErrorActionPreference = $false
 
 Write-Output "::error title=WinUI diagnostics::diagnostic step started"
+
+# Run the independent probe first: invoking the repository's XamlCompiler directly can
+# terminate diagnostic work on some PowerShell/Windows SDK combinations.
+$probeDirectory = Join-Path $env:RUNNER_TEMP "BdmWinUiProbe"
+New-Item -ItemType Directory -Path $probeDirectory -Force | Out-Null
+$probeProject = Join-Path $probeDirectory "Probe.csproj"
+@'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260508005" /></ItemGroup>
+</Project>
+'@ | Set-Content -LiteralPath $probeProject -Encoding utf8
+@'
+<Application x:Class="BdmWinUiProbe.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><Application.Resources><ResourceDictionary /></Application.Resources></Application>
+'@ | Set-Content -LiteralPath (Join-Path $probeDirectory "App.xaml") -Encoding utf8
+@'
+using Microsoft.UI.Xaml;
+namespace BdmWinUiProbe;
+public partial class App : Application { public App() { InitializeComponent(); } protected override void OnLaunched(LaunchActivatedEventArgs args) { var window = new Window(); window.Activate(); } }
+'@ | Set-Content -LiteralPath (Join-Path $probeDirectory "App.xaml.cs") -Encoding utf8
+
+function Invoke-ProbeDotNet([string]$Name, [string[]]$Arguments) {
+    $stdout = Join-Path $env:RUNNER_TEMP "winui-probe-$Name.stdout.txt"
+    $stderr = Join-Path $env:RUNNER_TEMP "winui-probe-$Name.stderr.txt"
+    $quotedArguments = foreach ($argument in $Arguments) { '"' + $argument.Replace('"', '\"') + '"' }
+    try {
+        $process = Start-Process -FilePath (Get-Command dotnet).Source -ArgumentList ($quotedArguments -join ' ') -WorkingDirectory $probeDirectory -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+        Write-Host "::error title=WinUI probe::$Name exit=$($process.ExitCode)"
+        foreach ($path in @($stdout, $stderr)) {
+            if (Test-Path $path) {
+                foreach ($line in (Get-Content $path | Select-Object -Last 18)) {
+                    $safe = $line -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+                    Write-Host "::error title=WinUI probe $Name output::$safe"
+                }
+            }
+        }
+        return $process.ExitCode
+    }
+    catch {
+        $safe = $_.Exception.Message -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+        Write-Host "::error title=WinUI probe::$Name launch failed: $safe"
+        return 1
+    }
+}
+
+$probeRestoreCode = Invoke-ProbeDotNet "restore" @("restore", $probeProject, "--runtime", "win-x64")
+if ($probeRestoreCode -eq 0) {
+    [void](Invoke-ProbeDotNet "build" @("build", $probeProject, "--configuration", "Release", "--runtime", "win-x64", "--no-restore"))
+}
+
 $objDirectory = Join-Path $PSScriptRoot "BIDM.Desktop\obj"
 $inputFile = Get-ChildItem $objDirectory -Filter "input.json" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
 $compiler = Get-ChildItem (Join-Path $env:USERPROFILE ".nuget\packages\microsoft.windowsappsdk") -Filter "XamlCompiler.exe" -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -37,56 +95,5 @@ if ($inputFile -and $compiler) {
         $outputText = Get-Content $outputFile -Raw
         if ($outputText.Length -gt 3500) { $outputText = $outputText.Substring(0, 3500) }
         Write-Output "::error title=XamlCompiler output::$outputText"
-    }
-}
-
-# Compare the repository project against a fresh, minimal unpackaged WinUI project on the same runner.
-$probeDirectory = Join-Path $env:RUNNER_TEMP "BdmWinUiProbe"
-New-Item -ItemType Directory -Path $probeDirectory -Force | Out-Null
-$probeProject = Join-Path $probeDirectory "Probe.csproj"
-@'
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
-    <UseWinUI>true</UseWinUI>
-    <WindowsPackageType>None</WindowsPackageType>
-    <EnableMsixTooling>false</EnableMsixTooling>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-  </PropertyGroup>
-  <ItemGroup><PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" /></ItemGroup>
-</Project>
-'@ | Set-Content -LiteralPath $probeProject -Encoding utf8
-@'
-<Application x:Class="BdmWinUiProbe.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><Application.Resources><ResourceDictionary /></Application.Resources></Application>
-'@ | Set-Content -LiteralPath (Join-Path $probeDirectory "App.xaml") -Encoding utf8
-@'
-using Microsoft.UI.Xaml;
-namespace BdmWinUiProbe;
-public partial class App : Application { public App() { InitializeComponent(); } protected override void OnLaunched(LaunchActivatedEventArgs args) { var window = new Window(); window.Activate(); } }
-'@ | Set-Content -LiteralPath (Join-Path $probeDirectory "App.xaml.cs") -Encoding utf8
-$probeRestore = @(& dotnet restore $probeProject --runtime win-x64 2>&1)
-$probeRestoreCode = $LASTEXITCODE
-Write-Output "::error title=WinUI probe::restore exit=$probeRestoreCode"
-if ($probeRestoreCode -eq 0) {
-    $probeStdout = Join-Path $env:RUNNER_TEMP "winui-probe-build.stdout.txt"
-    $probeStderr = Join-Path $env:RUNNER_TEMP "winui-probe-build.stderr.txt"
-    $dotnetPath = (Get-Command dotnet).Source
-    $probeArguments = 'build "{0}" --configuration Release --runtime win-x64 --no-restore' -f $probeProject
-    try {
-        $probeProcess = Start-Process -FilePath $dotnetPath -ArgumentList $probeArguments -WorkingDirectory $probeDirectory -Wait -PassThru -NoNewWindow -RedirectStandardOutput $probeStdout -RedirectStandardError $probeStderr
-        Write-Output "::error title=WinUI probe::build exit=$($probeProcess.ExitCode)"
-        foreach ($path in @($probeStdout, $probeStderr)) {
-            if (Test-Path $path) {
-                foreach ($line in Get-Content $path | Where-Object { $_ -match '(?i)(error|failed|succeeded|MSB3073)' } | Select-Object -Last 20) {
-                    $safe = $line -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
-                    Write-Output "::error title=WinUI probe output::$safe"
-                }
-            }
-        }
-    }
-    catch {
-        Write-Output "::error title=WinUI probe::build diagnostic threw $($_.Exception.GetType().FullName): $($_.Exception.Message)"
     }
 }
