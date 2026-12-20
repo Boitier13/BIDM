@@ -38,3 +38,42 @@ if ($inputFile -and $compiler) {
         Write-Output "::error title=XamlCompiler output::$outputText"
     }
 }
+
+# Compare the repository project against a fresh, minimal unpackaged WinUI project on the same runner.
+$probeDirectory = Join-Path $env:RUNNER_TEMP "BdmWinUiProbe"
+New-Item -ItemType Directory -Path $probeDirectory -Force | Out-Null
+$probeProject = Join-Path $probeDirectory "Probe.csproj"
+@'
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup><PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250205002" /></ItemGroup>
+</Project>
+'@ | Set-Content -LiteralPath $probeProject -Encoding utf8
+@'
+<Application x:Class="BdmWinUiProbe.App" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"><Application.Resources><ResourceDictionary /></Application.Resources></Application>
+'@ | Set-Content -LiteralPath (Join-Path $probeDirectory "App.xaml") -Encoding utf8
+@'
+using Microsoft.UI.Xaml;
+namespace BdmWinUiProbe;
+public partial class App : Application { public App() { InitializeComponent(); } protected override void OnLaunched(LaunchActivatedEventArgs args) { var window = new Window(); window.Activate(); } }
+'@ | Set-Content -LiteralPath (Join-Path $probeDirectory "App.xaml.cs") -Encoding utf8
+$probeRestore = @(& dotnet restore $probeProject --runtime win-x64 2>&1)
+$probeRestoreCode = $LASTEXITCODE
+Write-Output "::error title=WinUI probe::restore exit=$probeRestoreCode"
+if ($probeRestoreCode -eq 0) {
+    $probeBuild = @(& dotnet build $probeProject --configuration Release --runtime win-x64 --no-restore 2>&1)
+    $probeBuildCode = $LASTEXITCODE
+    Write-Output "::error title=WinUI probe::build exit=$probeBuildCode"
+    foreach ($line in $probeBuild | Where-Object { $_.ToString() -match '(?i)(error|failed|succeeded|MSB3073)' } | Select-Object -Last 20) {
+        $safe = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+        Write-Output "::error title=WinUI probe output::$safe"
+    }
+}
