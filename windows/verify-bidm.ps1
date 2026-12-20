@@ -20,10 +20,15 @@ function Invoke-DotNet([string[]]$Arguments) {
                 $objDirectory = Join-Path (Split-Path -Parent $projectPath) 'obj'
                 $compilerOutput = Get-ChildItem -LiteralPath $objDirectory -Filter 'output.json' -Recurse -File -ErrorAction SilentlyContinue |
                     Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                if ($compilerOutput) {
-                    $content = Get-Content -LiteralPath $compilerOutput.FullName -Raw
-                    $diagnostics += "XAML compiler output file: $($compilerOutput.FullName)"
-                    $diagnostics += $content -split "`r?`n" | Select-Object -First 30
+                $compilerFiles = @(Get-ChildItem -LiteralPath $objDirectory -Recurse -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -match '(?i)(xaml|input\.json|output\.json|error|\.log$)' } |
+                    Sort-Object LastWriteTime -Descending | Select-Object -First 20)
+                $diagnostics += "XAML-related build files: $($compilerFiles.FullName -join '; ')"
+                $jsonFiles = @($compilerFiles | Where-Object { $_.Name -in @('input.json', 'output.json') } | Select-Object -First 2)
+                foreach ($jsonFile in $jsonFiles) {
+                    $content = Get-Content -LiteralPath $jsonFile.FullName -Raw
+                    $diagnostics += "Contents of $($jsonFile.FullName):"
+                    $diagnostics += $content.Substring(0, [Math]::Min($content.Length, 12000)) -split "`r?`n" | Select-Object -First 30
                 }
             }
         }
