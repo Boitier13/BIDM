@@ -167,7 +167,12 @@ jobs:
             $visibleTitle = $null
             while ((Get-Date) -lt $deadline) {
               $probe.Refresh()
-              if ($probe.HasExited) { throw "The independent WinUI probe exited with code $($probe.ExitCode) before creating a window." }
+              if ($probe.HasExited) {
+                $probeLogPath = Join-Path $probeOutput "probe-startup.log"
+                $probeLog = if (Test-Path -LiteralPath $probeLogPath) { Get-Content -LiteralPath $probeLogPath -Raw } else { "No managed probe startup log was written." }
+                $unsignedExitCode = [long]$probe.ExitCode -band 0xffffffff
+                throw ("The independent WinUI probe exited with code 0x{0:X8} before creating a window. Startup log: {1}" -f $unsignedExitCode, $probeLog)
+              }
               if ($probe.MainWindowHandle -ne [IntPtr]::Zero -and [BdmProbeWindow]::IsWindowVisible($probe.MainWindowHandle)) {
                 $title = [System.Text.StringBuilder]::new(512)
                 [void][BdmProbeWindow]::GetWindowText($probe.MainWindowHandle, $title, $title.Capacity)
@@ -175,7 +180,11 @@ jobs:
               }
               Start-Sleep -Milliseconds 150
             }
-            if (-not $visibleTitle) { throw "The independent WinUI probe did not expose its visible XAML window within 20 seconds." }
+            if (-not $visibleTitle) {
+              $probeLogPath = Join-Path $probeOutput "probe-startup.log"
+              $probeLog = if (Test-Path -LiteralPath $probeLogPath) { Get-Content -LiteralPath $probeLogPath -Raw } else { "No managed probe startup log was written." }
+              throw "The independent WinUI probe did not expose its visible XAML window within 20 seconds. Startup log: $probeLog"
+            }
             $message = "PASS: independent WinUI XAML probe exposed visible window '$visibleTitle'."
             Write-Host "::notice title=Baseline WinUI XAML runtime::$message"
             $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
