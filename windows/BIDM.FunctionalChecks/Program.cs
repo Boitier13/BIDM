@@ -1298,7 +1298,7 @@ internal static class Program
         WriteAscii("4:infod5:filesl");
         WriteFile("first.bin", firstFile);
         WriteFile("second.bin", secondFile);
-        WriteAscii("e8:name10:multi-root12:piece lengthi16384e6:pieces");
+        WriteAscii("e4:name10:multi-root12:piece lengthi16384e6:pieces");
         var pieceHashes = pieces.ToArray();
         WriteAscii($"{pieceHashes.Length}:");
         torrent.Write(pieceHashes);
