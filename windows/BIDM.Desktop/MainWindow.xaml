@@ -65,7 +65,28 @@
         </Border>
 
         <!-- Écran d’accueil -->
-        <Grid Grid.Row="2" />
+        <Grid Grid.Row="2">
+            <Grid Visibility="Collapsed">
+                <Border x:Name="HomePage" />
+                <Border x:Name="QueuePage" />
+                <Border x:Name="SettingsPage" />
+                <TextBlock x:Name="EngineStateText" />
+                <TextBlock x:Name="QueueLimitInfo" />
+                <TextBlock x:Name="QueueLimitText" />
+                <TextBlock x:Name="QueueCountText" />
+                <TextBox x:Name="DownloadFolderBox" />
+                <TextBox x:Name="SearchBox" />
+                <ToggleSwitch x:Name="StartupToggle" />
+                <ComboBox x:Name="CloseBehaviorCombo" />
+                <ComboBox x:Name="GlobalSpeedCombo" />
+                <ListView x:Name="DownloadList" />
+                <ListView x:Name="QueueList" />
+                <StackPanel x:Name="HomeEmptyState" />
+                <TextBlock x:Name="HomeEmptyTitle" />
+                <TextBlock x:Name="HomeEmptyMessage" />
+                <StackPanel x:Name="QueueEmptyState" />
+            </Grid>
+        </Grid>
 
         <!-- Barre basse -->
         <Border Grid.Row="3" Padding="18,0" Background="#E60A2039" BorderBrush="#1A4164" BorderThickness="0,1,0,0">
