@@ -2,8 +2,6 @@
     x:Class="BDM.Desktop.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="BDM UI probe">
-    <Grid Background="DarkBlue">
-        <TextBlock Text="BDM WinUI probe" FontSize="28" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-    </Grid>
+    Title="BDM — Boitier Download Manager">
+    <Grid Loaded="RootGrid_Loaded" />
 </Window>
