@@ -11,7 +11,7 @@ public sealed partial class XamlProbeWindow : Window
         try
         {
             Title = "BDM XAML Probe";
-            Content = XamlReader.Load("<Grid xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><TextBlock Text=\"Dynamic XAML loaded\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" /></Grid>");
+            Content = (UIElement)XamlReader.Load("<Grid xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><TextBlock Text=\"Dynamic XAML loaded\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" /></Grid>");
             App.WriteStartupDiagnostic("Minimal dynamic XAML loaded successfully.");
         }
         catch (Exception exception)
