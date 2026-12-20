@@ -861,8 +861,13 @@ internal static class Program
             {
                 var scriptOutput = await scriptOutputTask;
                 var scriptError = await scriptErrorTask;
-                Assert(process.ExitCode == 0,
-                    $"visible BDM UI flows passed through Windows UI Automation; script exited with code {process.ExitCode}. stdout: {scriptOutput} stderr: {scriptError}");
+                if (process.ExitCode != 0)
+                {
+                    static string Flatten(string value) => value.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
+                    var details = $"UIA script exited with code {process.ExitCode}; stdout: {Flatten(scriptOutput)}; stderr: {Flatten(scriptError)}";
+                    Console.Error.WriteLine(details);
+                    throw new InvalidOperationException($"Visible BDM UI automation failed: {details}");
+                }
                 var completedVisualJourney = expectedScreenshots.All(name =>
                 {
                     var path = Path.Combine(outputDirectory, name);
