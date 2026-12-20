@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -103,7 +104,7 @@ public sealed partial class MainWindow : Window
         headerBar.Children.Add(PausedSummary);
         headerBar.Children.Add(CompleteSummary);
         headerBar.Children.Add(EngineStateText);
-        header.Content = headerBar;
+        header.Child = headerBar;
         Grid.SetRow(header, 0);
         root.Children.Add(header);
 
@@ -199,7 +200,7 @@ public sealed partial class MainWindow : Window
         HomeEmptyState.Children.Add(emptyAdd);
         home.Children.Add(HomeEmptyState);
         HomePage.Padding = new Thickness(0);
-        HomePage.Content = home;
+        HomePage.Child = home;
         body.Children.Add(HomePage);
 
         var queue = new StackPanel { Spacing = 12 };
@@ -221,7 +222,7 @@ public sealed partial class MainWindow : Window
         queue.Children.Add(QueueList);
         QueueEmptyState.Children.Add(UiText("La file est à jour", 18, true));
         queue.Children.Add(QueueEmptyState);
-        QueuePage.Content = queue;
+        QueuePage.Child = queue;
         body.Children.Add(QueuePage);
 
         var settings = new StackPanel { Spacing = 12, MaxWidth = 720 };
@@ -237,7 +238,7 @@ public sealed partial class MainWindow : Window
         settings.Children.Add(UiText("Limite globale de débit"));
         settings.Children.Add(GlobalSpeedCombo);
         settings.Children.Add(EdgeCaptureToggle);
-        SettingsPage.Content = settings;
+        SettingsPage.Child = settings;
         body.Children.Add(SettingsPage);
         Grid.SetRow(body, 2);
         root.Children.Add(body);
@@ -246,7 +247,7 @@ public sealed partial class MainWindow : Window
         var footerBar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         footerBar.Children.Add(ItemCount);
         footerBar.Children.Add(UiText("BDM · alpha", 12, true));
-        footer.Content = footerBar;
+        footer.Child = footerBar;
         Grid.SetRow(footer, 3);
         root.Children.Add(footer);
 
