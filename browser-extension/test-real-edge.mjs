@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -92,13 +92,7 @@ try {
   await writeFile(nativeManifestPath, JSON.stringify(manifest), 'utf8');
   registry('add', registryKey, '/ve', '/t', 'REG_SZ', '/d', path.resolve(nativeManifestPath), '/f');
 
-  const popupUrl = `chrome-extension://${extensionId}/popup.html`;
-  const newTarget = await fetch(`http://127.0.0.1:${devToolsPort}/json/new?${encodeURIComponent(popupUrl)}`, { method: 'PUT' });
-  if (!newTarget.ok) throw new Error(`Could not open the extension popup context through Edge DevTools (HTTP ${newTarget.status}).`);
-  const popup = await newTarget.json();
-  assert.equal(popup.url, popupUrl);
-
-  const socket = new WebSocket(popup.webSocketDebuggerUrl);
+  const socket = new WebSocket(worker.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.addEventListener('open', resolve, { once: true });
     socket.addEventListener('error', reject, { once: true });
@@ -122,18 +116,28 @@ try {
   await command('Runtime.enable');
   await waitFor(async () => {
     const state = await command('Runtime.evaluate', {
-      expression: 'typeof chrome !== "undefined" && !!chrome.runtime',
+      expression: 'typeof chrome !== "undefined" && !!chrome.runtime && typeof chrome.runtime.connectNative === "function"',
       returnByValue: true,
     });
     return state.result?.value === true;
-  }, 15000, 'Edge did not initialize the extension APIs in its popup page.');
-  const expression = `(async () => JSON.stringify(await chrome.runtime.sendMessage({type:'bdm-send-current',url:${JSON.stringify(extensionUrl)}})))()`;
+  }, 15000, 'Edge did not initialize Native Messaging APIs in the extension service worker.');
+  const expression = `(async () => JSON.stringify(await new Promise((resolve, reject) => {
+    let settled = false;
+    let port;
+    const finish = (callback, value) => { if (settled) return; settled = true; clearTimeout(timer); callback(value); };
+    const timer = setTimeout(() => finish(reject, new Error('Edge Native Messaging timed out.')), 25000);
+    try {
+      port = chrome.runtime.connectNative('com.boitier.bdm');
+      port.onMessage.addListener(message => { finish(resolve, message); try { port.disconnect(); } catch {} });
+      port.onDisconnect.addListener(() => finish(reject, new Error(chrome.runtime.lastError?.message || 'Native host disconnected.')));
+      port.postMessage({version:1,type:'add-downloads',source:'toolbar',urls:[${JSON.stringify(extensionUrl)}]});
+    } catch (error) { finish(reject, error); }
+  })))()`;
   const evaluation = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
-  if (evaluation.exceptionDetails) throw new Error(evaluation.exceptionDetails.text || 'Extension runtime evaluation failed.');
+  if (evaluation.exceptionDetails) throw new Error(evaluation.exceptionDetails.text || 'Edge Native Messaging evaluation failed.');
   const response = JSON.parse(evaluation.result.value);
-  assert.equal(response?.ok, true, response?.error ?? 'Edge extension did not receive a successful native-host reply.');
-  assert.equal(response.response?.type, 'accepted');
-  assert.equal(response.response?.accepted, true);
+  assert.equal(response?.type, 'accepted', response?.message ?? 'Edge extension did not receive a successful native-host reply.');
+  assert.equal(response?.accepted, true);
   socket.close();
   console.log(JSON.stringify({ ok: true, browser: 'Microsoft Edge', extensionId, message: response.response.message }));
 } catch (error) {
