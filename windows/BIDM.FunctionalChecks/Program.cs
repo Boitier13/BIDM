@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -54,6 +55,8 @@ internal static class Program
             var edgeBrowserPath = ReadArgument(args, "--edge-browser-path");
             var edgeExtensionPath = ReadArgument(args, "--edge-extension-path");
             var realEdgeHarnessPath = ReadArgument(args, "--real-edge-harness-path");
+            var uiAutomationScript = ReadArgument(args, "--ui-automation-script");
+            var uiArtifactDirectory = ReadArgument(args, "--ui-artifact-directory");
             if (!string.IsNullOrWhiteSpace(desktopPath) && !string.IsNullOrWhiteSpace(browserHostPath) &&
                 !string.IsNullOrWhiteSpace(extensionBackgroundPath) && !string.IsNullOrWhiteSpace(extensionHarnessPath))
             {
@@ -63,7 +66,8 @@ internal static class Program
                     await TestPackagedBrowserBridgeAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
 
                 if (!string.IsNullOrWhiteSpace(edgeBrowserPath) && !string.IsNullOrWhiteSpace(edgeExtensionPath) && !string.IsNullOrWhiteSpace(realEdgeHarnessPath))
-                    await TestRealEdgeBrowserFlowAsync(edgeBrowserPath, edgeExtensionPath, browserHostPath, realEdgeHarnessPath, desktopPath);
+                    await TestRealEdgeBrowserFlowAsync(edgeBrowserPath, edgeExtensionPath, browserHostPath, realEdgeHarnessPath, desktopPath,
+                        uiAutomationScript, uiArtifactDirectory);
                 else
                     Console.WriteLine("Real Microsoft Edge/native-messaging check skipped (Edge paths were not supplied).");
             }
@@ -514,7 +518,8 @@ internal static class Program
         }
     }
 
-    private static async Task TestRealEdgeBrowserFlowAsync(string edgeBrowserPath, string edgeExtensionPath, string browserHostPath, string harnessPath, string desktopPath)
+    private static async Task TestRealEdgeBrowserFlowAsync(string edgeBrowserPath, string edgeExtensionPath, string browserHostPath, string harnessPath, string desktopPath,
+        string? uiAutomationScript, string? uiArtifactDirectory)
     {
         edgeBrowserPath = Path.GetFullPath(edgeBrowserPath);
         edgeExtensionPath = Path.GetFullPath(edgeExtensionPath);
@@ -532,7 +537,7 @@ internal static class Program
         var downloads = Path.Combine(root, "downloads");
         var settingsPath = Path.Combine(profile, "BDM", "config", "settings.json");
         var manifest = Path.Combine(root, "native-host.json");
-        var content = new byte[512 * 1024];
+        var content = new byte[8 * 1024 * 1024];
         new Random(9341).NextBytes(content);
         LocalFileServer? httpServer = null;
         Process? node = null;
@@ -547,7 +552,7 @@ internal static class Program
                 DownloadDirectory = downloads,
                 MaxConcurrentDownloads = 2,
             }));
-            httpServer = new LocalFileServer(content, TimeSpan.FromMilliseconds(1));
+            httpServer = new LocalFileServer(content, TimeSpan.FromMilliseconds(25));
 
             await StopPublishedDesktopAsync(desktopPath);
             var desktopStartInfo = new ProcessStartInfo
@@ -600,8 +605,38 @@ internal static class Program
                 Console.WriteLine($"Real Edge response: {result.RootElement.GetProperty("message").GetString()}");
             }
 
-            var downloadedPath = Path.Combine(downloads, "sample.bin");
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(45);
+            var downloadName = Path.GetFileName(new Uri(httpServer.Url).AbsolutePath);
+            if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory))
+                await RunUiAutomationScriptAsync(uiAutomationScript, desktopProcess.Id, downloadName, downloads, uiArtifactDirectory, afterRestore: false);
+            else
+                Console.WriteLine("Visual UIA journey skipped (no --ui-automation-script and --ui-artifact-directory supplied).");
+
+            var downloadedPath = Path.Combine(downloads, downloadName);
+            await StopPublishedDesktopAsync(desktopPath);
+            desktopProcess.Dispose();
+            desktopProcess = null;
+
+            var aria2SessionPath = Path.Combine(profile, "BDM", "session", "aria2.session");
+            Assert(File.Exists(aria2SessionPath), $"BDM saved an aria2 session before exiting: {aria2SessionPath}");
+            var savedSession = await File.ReadAllTextAsync(aria2SessionPath);
+            Assert(savedSession.Contains(httpServer.Url, StringComparison.Ordinal), "the active Edge-submitted URL is present in the saved aria2 session");
+            Console.WriteLine("PASS: closing BDM saved the in-progress Edge download for session restoration.");
+
+            var restoredStartInfo = new ProcessStartInfo
+            {
+                FileName = desktopPath,
+                WorkingDirectory = Path.GetDirectoryName(desktopPath)!,
+                UseShellExecute = false,
+            };
+            restoredStartInfo.Environment["BDM_PROFILE_ROOT"] = profile;
+            desktopProcess = Process.Start(restoredStartInfo) ?? throw new InvalidOperationException("Could not restart BDM to validate session restoration.");
+            var restoredTitle = await WaitForVisibleMainWindowAsync(desktopProcess, startupLogPath, TimeSpan.FromSeconds(30));
+            Assert(restoredTitle.Contains("BDM", StringComparison.OrdinalIgnoreCase), "the BDM window is visible after restarting with the saved profile");
+            await WaitForBrowserPipeReadyAsync(TimeSpan.FromSeconds(30));
+            if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory))
+                await RunUiAutomationScriptAsync(uiAutomationScript, desktopProcess.Id, downloadName, downloads, uiArtifactDirectory, afterRestore: true);
+
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
             while (DateTime.UtcNow < deadline)
             {
                 try
@@ -612,9 +647,9 @@ internal static class Program
                 await Task.Delay(100);
             }
             Assert(File.Exists(downloadedPath) && new FileInfo(downloadedPath).Length == content.Length,
-                $"live BDM and bundled aria2 downloaded the real-Edge-submitted file into the configured folder: {downloadedPath}; desktop log: {(File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "missing")}");
-            Assert((await File.ReadAllBytesAsync(downloadedPath)).SequenceEqual(content), "real Edge → live BDM transfer bytes match the HTTP source exactly");
-            Console.WriteLine("PASS: real Microsoft Edge → Native Messaging host → visible WinUI BDM → aria2 transfer completed; configured folder and file content verified.");
+                $"aria2 resumed the in-progress Edge transfer after BDM restart into the configured folder: {downloadedPath}; desktop log: {(File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "missing")}");
+            Assert((await File.ReadAllBytesAsync(downloadedPath)).SequenceEqual(content), "resumed real Edge → live BDM transfer bytes match the HTTP source exactly");
+            Console.WriteLine("PASS: real Edge → live BDM transfer survived a clean BDM restart; configured folder and exact file content verified.");
         }
         finally
         {
@@ -631,6 +666,51 @@ internal static class Program
             try { Directory.Delete(root, recursive: true); }
             catch (DirectoryNotFoundException) { }
         }
+    }
+
+    private static async Task RunUiAutomationScriptAsync(string scriptPath, int processId, string downloadName, string downloadFolder,
+        string outputDirectory, bool afterRestore)
+    {
+        scriptPath = Path.GetFullPath(scriptPath);
+        Assert(File.Exists(scriptPath), $"Windows UI automation script exists: {scriptPath}");
+        Directory.CreateDirectory(outputDirectory);
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = "powershell.exe",
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        startInfo.ArgumentList.Add("-NoProfile");
+        startInfo.ArgumentList.Add("-ExecutionPolicy");
+        startInfo.ArgumentList.Add("Bypass");
+        startInfo.ArgumentList.Add("-File");
+        startInfo.ArgumentList.Add(scriptPath);
+        startInfo.ArgumentList.Add("-ProcessId");
+        startInfo.ArgumentList.Add(processId.ToString(CultureInfo.InvariantCulture));
+        startInfo.ArgumentList.Add("-DownloadName");
+        startInfo.ArgumentList.Add(downloadName);
+        startInfo.ArgumentList.Add("-DownloadFolder");
+        startInfo.ArgumentList.Add(downloadFolder);
+        startInfo.ArgumentList.Add("-OutputDirectory");
+        startInfo.ArgumentList.Add(outputDirectory);
+        if (afterRestore) startInfo.ArgumentList.Add("-AfterRestore");
+
+        using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Windows UI Automation for BDM.");
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60)); }
+        catch (TimeoutException)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { }
+            throw new TimeoutException("Visual UI Automation for BDM did not finish within 60 seconds.");
+        }
+        var output = await stdoutTask;
+        var error = await stderrTask;
+        Console.WriteLine($"BDM visual UI automation (restored={afterRestore}): {output}");
+        Assert(process.ExitCode == 0, $"visible BDM UI flows passed through Windows UI Automation: {error} {output}");
     }
 
     private static async Task WaitForBrowserPipeReadyAsync(TimeSpan timeout)

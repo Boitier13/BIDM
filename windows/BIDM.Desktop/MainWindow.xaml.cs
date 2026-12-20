@@ -6,6 +6,7 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using Windows.Storage;
@@ -72,6 +73,9 @@ public sealed partial class MainWindow : Window
         return button;
     }
 
+    private static void SetAutomationId(DependencyObject element, string automationId) =>
+        AutomationProperties.SetAutomationId(element, automationId);
+
     private void BuildUi()
     {
         Title = "BDM — Boitier Download Manager";
@@ -81,9 +85,15 @@ public sealed partial class MainWindow : Window
         ActiveSummary = UiText("0 ACTIF", 12, true);
         PausedSummary = UiText("0 EN PAUSE", 12, true);
         CompleteSummary = UiText("0 TERMINÉ", 12, true);
+        SetAutomationId(ActiveSummary, "Bdm.ActiveSummary");
+        SetAutomationId(PausedSummary, "Bdm.PausedSummary");
+        SetAutomationId(CompleteSummary, "Bdm.CompleteSummary");
         HomeNav = UiButton("Accueil", "SelectedNavButtonStyle");
         QueueNav = UiButton("File d’attente");
         SettingsNav = UiButton("Paramètres");
+        SetAutomationId(HomeNav, "Bdm.Home");
+        SetAutomationId(QueueNav, "Bdm.Queue");
+        SetAutomationId(SettingsNav, "Bdm.Settings");
         HomePage = new Border();
         QueuePage = new Border { Visibility = Visibility.Collapsed };
         SettingsPage = new Border { Visibility = Visibility.Collapsed };
@@ -91,13 +101,18 @@ public sealed partial class MainWindow : Window
         FilterAll = UiButton("Tout", "FilterSelectedButtonStyle");
         SearchBox = new TextBox { PlaceholderText = "Rechercher un téléchargement…", Width = 280 };
         DownloadList = new ListView { SelectionMode = ListViewSelectionMode.Single, DisplayMemberPath = nameof(DownloadItem.Name) };
+        SetAutomationId(FilterAll, "Bdm.Filter.all");
+        SetAutomationId(SearchBox, "Bdm.Search");
+        SetAutomationId(DownloadList, "Bdm.DownloadList");
         HomeEmptyState = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
         HomeEmptyTitle = UiText("Votre file est vide", 20, true);
         HomeEmptyMessage = UiText("Ajoutez une adresse ou importez un fichier torrent ou Metalink.");
+        SetAutomationId(HomeEmptyTitle, "Bdm.EmptyTitle");
         QueueLimitInfo = UiText("Limite transmise au moteur aria2.", 13);
         QueueLimitText = UiText("3", 16, true);
         QueueCountText = UiText("0 tâche(s)", 13);
         QueueList = new ListView { SelectionMode = ListViewSelectionMode.Single, DisplayMemberPath = nameof(DownloadItem.Name) };
+        SetAutomationId(QueueList, "Bdm.QueueList");
         QueueEmptyState = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
         StartupToggle = new ToggleSwitch { Header = "Démarrer avec Windows", OnContent = "Oui", OffContent = "Non" };
         CloseBehaviorCombo = new ComboBox { MinWidth = 260 };
@@ -105,7 +120,11 @@ public sealed partial class MainWindow : Window
         CloseBehaviorCombo.Items.Add(new ComboBoxItem { Content = "Continuer en arrière-plan" });
         CloseBehaviorCombo.Items.Add(new ComboBoxItem { Content = "Quitter après sauvegarde" });
         DownloadFolderBox = new TextBox { PlaceholderText = "Dossier de téléchargement" };
+        SetAutomationId(DownloadFolderBox, "Bdm.DownloadFolder");
         GlobalSpeedCombo = new ComboBox { MinWidth = 220 };
+        SetAutomationId(GlobalSpeedCombo, "Bdm.GlobalSpeed");
+        SetAutomationId(StartupToggle, "Bdm.StartupToggle");
+        SetAutomationId(CloseBehaviorCombo, "Bdm.CloseBehavior");
         foreach (var option in new[] { "Sans limite", "1 Mo/s", "5 Mo/s", "10 Mo/s" })
             GlobalSpeedCombo.Items.Add(new ComboBoxItem { Content = option });
         EdgeCaptureToggle = new ToggleSwitch { Header = "Détection automatique", IsEnabled = false };
@@ -164,6 +183,7 @@ public sealed partial class MainWindow : Window
         foreach (var (label, key) in new[] { ("Actifs", "active"), ("En attente", "waiting"), ("En pause", "paused"), ("Terminés", "complete"), ("Erreurs", "error") })
         {
             var filter = UiButton(label, "FilterButtonStyle");
+            SetAutomationId(filter, $"Bdm.Filter.{key}");
             filter.Tag = key;
             filter.Click += Filter_Click;
             homeToolbar.Children.Add(filter);
@@ -173,6 +193,7 @@ public sealed partial class MainWindow : Window
         home.Children.Add(homeToolbar);
         var itemActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         var pauseSelected = UiButton("Pause / reprendre");
+        SetAutomationId(pauseSelected, "Bdm.ToggleSelected");
         pauseSelected.Click += (sender, args) =>
         {
             if (sender is Button button && DownloadList.SelectedItem is DownloadItem item)

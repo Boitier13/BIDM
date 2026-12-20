@@ -100,7 +100,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $path)) { throw "Expected package file is missing: $path" }
           }
 
-      - name: Run service tests and packaged Edge-to-BDM-pipe integration checks
+      - name: Run service, visual UI, Edge-to-BDM and session-restore checks
         shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"
@@ -120,6 +120,8 @@ jobs:
             "--edge-browser-path", $edgeBrowser,
             "--edge-extension-path", (Join-Path $app "extensions\edge"),
             "--real-edge-harness-path", "browser-extension/test-real-edge.mjs",
+            "--ui-automation-script", "windows/validate-bdm-ui.ps1",
+            "--ui-artifact-directory", (Join-Path $env:RUNNER_TEMP "bdm-ui-validation"),
             "--desktop-path", (Join-Path $app "BDM.exe"),
             "--browser-host-path", (Join-Path $app "native-host\BDM.BrowserHost.exe"),
             "--edge-background-path", (Join-Path $app "extensions\edge\background.js"),
@@ -139,6 +141,15 @@ jobs:
           name: BDM-win-x64-unpackaged
           path: ${{ runner.temp }}/bdm-win-x64-package/app
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload BDM visual-validation screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: BDM-visual-validation
+          path: ${{ runner.temp }}/bdm-ui-validation
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Diagnose minimal XAML window in the BDM package
