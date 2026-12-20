@@ -53,7 +53,16 @@ jobs:
 
       - name: Run application-core and real-transfer functional checks
         shell: pwsh
-        run: dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release --runtime win-x64 -- --aria2-path "$env:ARIA2_PATH"
+        run: |
+          $ErrorActionPreference = "Continue"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $checkOutput = @(& dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release --runtime win-x64 -- --aria2-path "$env:ARIA2_PATH" 2>&1)
+          $checkExitCode = $LASTEXITCODE
+          foreach ($line in $checkOutput) {
+            $safe = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            Write-Host "::notice title=Functional checks::$safe"
+          }
+          if ($checkExitCode -ne 0) { throw "Functional checks failed with exit code $checkExitCode." }
 
       - name: Diagnose WinUI XAML compiler failure
         if: steps.compile.outcome == 'failure'
