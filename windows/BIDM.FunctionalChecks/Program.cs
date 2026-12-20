@@ -27,9 +27,9 @@ internal static class Program
         {
             if (args.Contains("--test-xaml-probe", StringComparer.OrdinalIgnoreCase))
             {
-                var desktopPath = ReadArgument(args, "--desktop-path")
+                var probeDesktopPath = ReadArgument(args, "--desktop-path")
                     ?? throw new ArgumentException("--desktop-path is required for --test-xaml-probe.");
-                await TestXamlProbeWindowAsync(desktopPath);
+                await TestXamlProbeWindowAsync(probeDesktopPath);
                 Console.WriteLine("The packaged BDM minimal XAML window is visible.");
                 return 0;
             }
