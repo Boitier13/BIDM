@@ -640,6 +640,7 @@ internal static class Program
         LocalFileServer? httpServer = null;
         Process? node = null;
         Process? desktopProcess = null;
+        string? uiTorrentPath = null;
 
         try
         {
@@ -651,6 +652,12 @@ internal static class Program
                 MaxConcurrentDownloads = 2,
             }));
             httpServer = new LocalFileServer(content, TimeSpan.FromMilliseconds(100));
+            if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory))
+            {
+                uiTorrentPath = Path.Combine(root, "ui-multi-file.torrent");
+                var uiTorrent = BuildMultiFileTorrent(new byte[] { 1, 2, 3, 4 }, new byte[] { 5, 6, 7 }, "http://127.0.0.1:1/announce");
+                await File.WriteAllBytesAsync(uiTorrentPath, uiTorrent);
+            }
 
             await StopPublishedDesktopAsync(desktopPath);
             var desktopStartInfo = new ProcessStartInfo
@@ -660,6 +667,7 @@ internal static class Program
                 UseShellExecute = false,
             };
             desktopStartInfo.Environment["BDM_PROFILE_ROOT"] = profile;
+            if (uiTorrentPath is not null) desktopStartInfo.Environment["BDM_UI_AUTOMATION_TORRENT_PATH"] = uiTorrentPath;
             desktopProcess = Process.Start(desktopStartInfo) ?? throw new InvalidOperationException($"Could not start BDM for the real {browserName} end-to-end flow.");
             var startupLogPath = Path.Combine(profile, "BDM", "logs", "desktop-startup.log");
             var windowTitle = await WaitForVisibleMainWindowAsync(desktopProcess, startupLogPath, TimeSpan.FromSeconds(30));
@@ -705,13 +713,8 @@ internal static class Program
             }
 
             var downloadName = Path.GetFileName(new Uri(httpServer.Url).AbsolutePath);
-            if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory))
-            {
-                var uiTorrentPath = Path.Combine(root, "ui-multi-file.torrent");
-                var uiTorrent = BuildMultiFileTorrent(new byte[] { 1, 2, 3, 4 }, new byte[] { 5, 6, 7 }, "http://127.0.0.1:1/announce");
-                await File.WriteAllBytesAsync(uiTorrentPath, uiTorrent);
+            if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory) && uiTorrentPath is not null)
                 await RunUiAutomationScriptAsync(uiAutomationScript, desktopProcess.Id, downloadName, downloads, uiTorrentPath, uiArtifactDirectory, afterRestore: false);
-            }
             else
                 Console.WriteLine("Visual UIA journey skipped (no --ui-automation-script and --ui-artifact-directory supplied).");
 

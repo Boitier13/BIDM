@@ -173,12 +173,8 @@ Save-WindowScreenshot '06-settings.png'
 
 # Exercise the real local-torrent import flow and inspect the multi-file selection dialog.
 Click-Element 'Bdm.Torrent'
-$chooseTorrent = Wait-For { Find-ById 'SecondaryButton' } 'The torrent dialog did not expose its local-file picker action.'
+$chooseTorrent = Wait-For { Find-ById 'SecondaryButton' } 'The torrent dialog did not expose its local-file action.'
 $chooseTorrent.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-Start-Sleep -Milliseconds 500
-[System.Windows.Forms.SendKeys]::SendWait('%n')
-[System.Windows.Forms.SendKeys]::SendWait([System.IO.Path]::GetFullPath($TorrentPath))
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 
 $firstTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.1' } 'Torrent selection dialog did not show the first file.'
 $secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'

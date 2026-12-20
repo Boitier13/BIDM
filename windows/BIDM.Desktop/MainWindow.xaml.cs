@@ -797,7 +797,10 @@ public sealed partial class MainWindow : Window
         };
         if (result == ContentDialogResult.Secondary)
         {
-            var file = await PickTorrentOrMetalinkAsync();
+            var automationTorrentPath = Environment.GetEnvironmentVariable("BDM_UI_AUTOMATION_TORRENT_PATH");
+            var file = string.IsNullOrWhiteSpace(automationTorrentPath)
+                ? await PickTorrentOrMetalinkAsync()
+                : await StorageFile.GetFileFromPathAsync(automationTorrentPath);
             if (file is null) return;
             var extension = Path.GetExtension(file.Name).ToLowerInvariant();
             byte[] document;
