@@ -453,7 +453,7 @@ internal static class Program
 
             await using (var selectionTracker = new LocalBitTorrentTracker())
             {
-                var firstBytes = new byte[] { 11, 12, 13 };
+                var firstBytes = Enumerable.Range(0, 16 * 1024).Select(index => (byte)(index % 251)).ToArray();
                 var selectedBytes = new byte[] { 21, 22, 23, 24 };
                 var multiTorrent = BuildMultiFileTorrent(firstBytes, selectedBytes, selectionTracker.Url);
                 var multiTorrentPath = Path.Combine(root, "multi-file.torrent");
