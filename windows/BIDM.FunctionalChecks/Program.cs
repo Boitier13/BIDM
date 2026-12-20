@@ -484,10 +484,18 @@ internal static class Program
                     await Task.Delay(150);
                 }
                 Assert(File.Exists(selectedPath), $"aria2 downloaded the selected second file from the torrent: {selectedPath}");
-                Assert((await File.ReadAllBytesAsync(selectedPath)).SequenceEqual(selectedBytes), "selected multi-file torrent payload matches its advertised piece data");
+                Assert(selectedTorrent is not null, "aria2 exposes the selected multi-file torrent in its live queue");
+                await service.RemoveAsync(selectedTorrent!); // Stop seeding before reading; aria2 may keep the completed file handle open.
+                byte[]? selectedContent = null;
+                deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+                while (DateTime.UtcNow < deadline)
+                {
+                    try { selectedContent = await File.ReadAllBytesAsync(selectedPath); break; }
+                    catch (IOException) { await Task.Delay(100); }
+                }
+                Assert(selectedContent is not null && selectedContent.SequenceEqual(selectedBytes), "selected multi-file torrent payload matches its advertised piece data");
                 Assert(!File.Exists(unselectedPath), "unselected torrent files are not written to disk");
                 Assert(selectionTracker.PeerOffers > 0, "the selected-file torrent was retrieved from the controlled BitTorrent peer");
-                if (selectedTorrent is not null) await service.RemoveAsync(selectedTorrent);
             }
 
             var cancelUri = new Uri(new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/cancel.bin");
