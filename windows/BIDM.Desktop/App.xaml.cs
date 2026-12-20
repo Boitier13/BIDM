@@ -41,7 +41,7 @@ public partial class App : Application
     {
         try
         {
-            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BDM", "logs", "desktop-startup.log");
+            var path = Path.Combine(BdmSettings.LocalDataDirectory, "BDM", "logs", "desktop-startup.log");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.AppendAllText(path, $"{DateTimeOffset.UtcNow:O} {message}{Environment.NewLine}");
         }

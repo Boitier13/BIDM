@@ -12,6 +12,17 @@ public sealed record BdmSettings
     public long GlobalSpeedLimitBytesPerSecond { get; init; }
     public int MaxConcurrentDownloads { get; init; } = 3;
 
+    public static string LocalDataDirectory
+    {
+        get
+        {
+            var configured = Environment.GetEnvironmentVariable("BDM_PROFILE_ROOT");
+            if (!string.IsNullOrWhiteSpace(configured)) return Path.GetFullPath(configured);
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return string.IsNullOrWhiteSpace(local) ? AppContext.BaseDirectory : local;
+        }
+    }
+
     public static string DefaultDownloadDirectory
     {
         get
@@ -37,7 +48,7 @@ public sealed class SettingsStore
     public SettingsStore(string? filePath = null)
     {
         _filePath = filePath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            BdmSettings.LocalDataDirectory,
             "BDM", "config", "settings.json");
     }
 

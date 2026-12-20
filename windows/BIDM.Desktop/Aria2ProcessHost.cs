@@ -21,8 +21,7 @@ public sealed record Aria2ProcessOptions
 
     public static Aria2ProcessOptions CreateDefault(BdmSettings settings)
     {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var bdm = Path.Combine(local, "BDM");
+        var bdm = Path.Combine(BdmSettings.LocalDataDirectory, "BDM");
         return new Aria2ProcessOptions
         {
             ExecutablePath = Path.Combine(AppContext.BaseDirectory, "aria2", "aria2c.exe"),

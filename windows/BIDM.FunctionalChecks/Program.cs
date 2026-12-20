@@ -104,6 +104,20 @@ internal static class Program
             Assert(loaded.Settings.MaxConcurrentDownloads == 20, "concurrent limit is bounded");
             Assert(loaded.Settings.GlobalSpeedLimitBytesPerSecond == 0, "unsupported global speed value falls back safely");
             Assert(loaded.Settings.DownloadDirectory == Path.Combine(directory, "downloads"), "download path round-trips");
+
+            var previousProfileRoot = Environment.GetEnvironmentVariable("BDM_PROFILE_ROOT");
+            try
+            {
+                Environment.SetEnvironmentVariable("BDM_PROFILE_ROOT", directory);
+                Assert(BdmSettings.LocalDataDirectory == Path.GetFullPath(directory), "the isolated BDM profile root is honored");
+                var profileStore = new SettingsStore();
+                await profileStore.SaveAsync(new BdmSettings { DownloadDirectory = Path.Combine(directory, "profile-downloads") });
+                Assert(File.Exists(Path.Combine(directory, "BDM", "config", "settings.json")), "default settings storage uses the isolated BDM profile root");
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("BDM_PROFILE_ROOT", previousProfileRoot);
+            }
         }
         finally
         {
@@ -597,7 +611,7 @@ internal static class Program
                 WorkingDirectory = Path.GetDirectoryName(desktopPath)!,
                 UseShellExecute = false,
             };
-            desktopStartInfo.Environment["LOCALAPPDATA"] = profile;
+            desktopStartInfo.Environment["BDM_PROFILE_ROOT"] = profile;
             Console.WriteLine($"Hosted WinUI launch context: sessionId={Process.GetCurrentProcess().SessionId}, userInteractive={Environment.UserInteractive}, currentDirectory={Environment.CurrentDirectory}, profile={profile}.");
             desktopProcess = Process.Start(desktopStartInfo) ?? throw new InvalidOperationException("Could not start the published BDM desktop process.");
             Console.WriteLine($"Started published BDM directly for live smoke test: pid={desktopProcess.Id}.");
@@ -617,7 +631,7 @@ internal static class Program
             startInfo.ArgumentList.Add(browserHostPath);
             startInfo.ArgumentList.Add(desktopPath);
             startInfo.ArgumentList.Add(httpServer.Url);
-            startInfo.Environment["LOCALAPPDATA"] = profile;
+            startInfo.Environment["BDM_PROFILE_ROOT"] = profile;
             node = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the packaged extension integration harness.");
             var stdoutTask = node.StandardOutput.ReadToEndAsync();
             var stderrTask = node.StandardError.ReadToEndAsync();
