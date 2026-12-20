@@ -649,7 +649,22 @@ internal static class Program
             }
             Assert(File.Exists(downloadedPath) && new FileInfo(downloadedPath).Length == content.Length,
                 $"aria2 resumed the in-progress Edge transfer after BDM restart into the configured folder: {downloadedPath}; desktop log: {(File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "missing")}");
-            Assert((await File.ReadAllBytesAsync(downloadedPath)).SequenceEqual(content), "resumed real Edge → live BDM transfer bytes match the HTTP source exactly");
+            var verifiedBytes = false;
+            var verifyDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+            while (DateTime.UtcNow < verifyDeadline)
+            {
+                try
+                {
+                    if ((await File.ReadAllBytesAsync(downloadedPath)).SequenceEqual(content))
+                    {
+                        verifiedBytes = true;
+                        break;
+                    }
+                }
+                catch (IOException) { }
+                await Task.Delay(100);
+            }
+            Assert(verifiedBytes, "resumed real Edge → live BDM transfer bytes match the HTTP source exactly after aria2 releases the destination file");
             Console.WriteLine("PASS: real Edge → live BDM transfer survived a clean BDM restart; configured folder and exact file content verified.");
         }
         finally
