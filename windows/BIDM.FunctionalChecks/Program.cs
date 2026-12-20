@@ -708,7 +708,12 @@ internal static class Program
             Console.WriteLine($"Live desktop startup log: {startupLog}");
             Assert(node.ExitCode == 0, $"extension-to-native-host launch succeeded: {errorOutput} {output} Desktop process diagnostic: {desktopDiagnostics} Startup log: {startupLog}");
             using (var result = JsonDocument.Parse(output))
-                Assert(result.RootElement.GetProperty("ok").GetBoolean(), "packaged browser flow was accepted by BDM");
+            {
+                var response = result.RootElement;
+                Assert(response.GetProperty("ok").GetBoolean(), "extension/native-host flow completed");
+                Assert(response.GetProperty("accepted").GetBoolean(),
+                    $"published BDM accepted the browser download request: {response.GetProperty("message").GetString()}. Startup log: {startupLog}");
+            }
 
             var downloadedPath = Path.Combine(downloads, "sample.bin");
             Console.WriteLine($"Verifying browser-submitted file at {downloadedPath}; expected bytes={content.Length}.");
