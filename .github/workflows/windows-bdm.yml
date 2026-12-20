@@ -30,3 +30,9 @@ jobs:
       - name: Restore and compile BDM and browser host
         shell: pwsh
         run: .\windows\verify-bidm.ps1 -Configuration Release
+
+      - name: Diagnose WinUI XAML compiler failure
+        if: failure()
+        shell: pwsh
+        continue-on-error: true
+        run: .\windows\diagnose-winui.ps1

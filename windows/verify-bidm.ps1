@@ -13,42 +13,8 @@ function Invoke-DotNet([string[]]$Arguments) {
     foreach ($line in $output) { Write-Output $line }
     if ($exitCode -ne 0) {
         if ($output -match 'MSB3073') {
-            # XAML compilation can fail inside a child process; preserve its context and compiler result file.
+            # Preserve the end of XAML child-compiler output; a follow-up workflow step inspects its files.
             $diagnostics = @($output | Select-Object -Last 40)
-            $projectPath = $Arguments | Where-Object { $_.EndsWith('.csproj', [StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
-            if ($projectPath) {
-                $objDirectory = Join-Path (Split-Path -Parent $projectPath) 'obj'
-                $compilerOutput = Get-ChildItem -LiteralPath $objDirectory -Filter 'output.json' -Recurse -File -ErrorAction SilentlyContinue |
-                    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-                $compilerFiles = @(Get-ChildItem -LiteralPath $objDirectory -Recurse -File -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Name -match '(?i)(xaml|input\.json|output\.json|error|\.log$)' } |
-                    Sort-Object LastWriteTime -Descending | Select-Object -First 20)
-                $diagnostics += "XAML-related build files: $($compilerFiles.FullName -join '; ')"
-                $jsonFiles = @($compilerFiles | Where-Object { $_.Name -in @('input.json', 'output.json') } | Select-Object -First 2)
-                foreach ($jsonFile in $jsonFiles) {
-                    $content = Get-Content -LiteralPath $jsonFile.FullName -Raw
-                    $diagnostics += "Contents of $($jsonFile.FullName):"
-                    $diagnostics += $content.Substring(0, [Math]::Min($content.Length, 3000)) -split "`r?`n" | Select-Object -First 10
-                }
-                $inputFile = Get-ChildItem -LiteralPath $objDirectory -Filter 'input.json' -Recurse -File -ErrorAction SilentlyContinue |
-                    Select-Object -First 1
-                $compilerExe = Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.nuget\packages\microsoft.windowsappsdk') -Filter 'XamlCompiler.exe' -Recurse -File -ErrorAction SilentlyContinue |
-                    Select-Object -First 1
-                $diagnostics += "XAML direct-diagnostic prerequisites: input=$([bool]$inputFile), compiler=$([bool]$compilerExe)"
-                if ($inputFile -and $compilerExe) {
-                    $rerunOutput = Join-Path $inputFile.DirectoryName 'output-diagnostic.json'
-                    $compilerPath = $compilerExe.FullName
-                    $compilerMessages = @(& $compilerPath $inputFile.FullName $rerunOutput 2>&1)
-                    $compilerExitCode = $LASTEXITCODE
-                    $diagnostics += "Direct XamlCompiler exit code: $compilerExitCode"
-                    $diagnostics += $compilerMessages | Select-Object -Last 20
-                    if (Test-Path -LiteralPath $rerunOutput) {
-                        $result = Get-Content -LiteralPath $rerunOutput -Raw
-                        $diagnostics += "Direct XamlCompiler result:"
-                        $diagnostics += $result.Substring(0, [Math]::Min($result.Length, 3000))
-                    }
-                }
-            }
         }
         else {
             $diagnostics = @($output | Where-Object { $_.ToString() -match '(?i)(error|failed|NU\d{4})' })
