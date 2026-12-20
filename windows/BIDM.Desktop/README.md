@@ -2,7 +2,9 @@
 
 Projet WinUI 3/XAML ciblant Windows 10/11. `MainWindow` consomme `IDownloadService`; `Aria2DownloadService` est l’implémentation par défaut et pilote aria2 via son processus supervisé et son RPC loopback authentifié. Le moteur expose les transferts HTTP(S), FTP/SFTP, magnet, torrent et Metalink, ainsi que pause/reprise, réordonnancement, suppression, limites de débit et simultanéité. `DemoDownloadService` reste disponible pour les tests visuels injectés, mais n’est plus le service par défaut.
 
-Le workflow Windows compile et publie BDM, l’hôte Native Messaging, les extensions Chrome/Edge/Firefox et un runtime aria2 épinglé par version et SHA-256. Il vérifie les capacités annoncées par aria2 (HTTPS, BitTorrent, Metalink et SFTP), exécute des transferts aria2 réels HTTP, FTP, Metalink et un torrent mono-fichier avec web seed HTTP, en vérifiant les octets/digest. Il lance aussi le véritable navigateur Microsoft Edge avec l’extension décompressée, enregistre temporairement l’hôte Native Messaging, démarre la vraie fenêtre WinUI BDM avec un dossier de téléchargement isolé, puis envoie un lien depuis l’extension Edge jusqu’à aria2 et vérifie les 512 Kio téléchargés octet par octet dans ce dossier. Le profil Edge et l’enregistrement de l’hôte sont temporaires et restaurés après le test; ce n’est pas encore un installateur utilisateur signé ni une installation permanente. **La validation visuelle détaillée des parcours, la reprise de session après redémarrage et les transferts SFTP/BitTorrent pair-à-pair restent à faire.**
+Le workflow Windows compile et publie BDM, l’hôte Native Messaging, les extensions Chrome/Edge/Firefox et un runtime aria2 épinglé par version et SHA-256. Il vérifie les capacités d’aria2 et exécute des transferts réels HTTP, FTP, SFTP, Metalink, torrent par web seed et BitTorrent pair-à-pair avec tracker et pair contrôlés. Un torrent multi-fichiers de test vérifie également la sélection aria2 d’un seul fichier, son contenu exact et l’absence du contenu de l’autre fichier. Les options BitTorrent exposées dans l’interface règlent le nombre maximal de pairs et le ratio d’arrêt du partage.
+
+Le workflow lance Chrome for Testing et Edge réels avec l’extension décompressée, enregistre temporairement l’hôte Native Messaging, démarre la vraie fenêtre WinUI BDM dans un dossier isolé, puis envoie un lien navigateur jusqu’à aria2. Le test Chrome a réussi dans le run [50674806091](https://github.com/Boitier13/BIDM/actions/runs/50674806091) et le transfert Edge ainsi que la validation visuelle dans le run [50668392555](https://github.com/Boitier13/BIDM/actions/runs/50668392555). Les profils navigateur et les inscriptions temporaires sont supprimés/restaurés après les tests; cela ne constitue pas encore une installation utilisateur permanente/signée. Firefox est validé par le bridge Native Messaging empaqueté, mais son extension XPI réelle/signée n’est pas encore installée dans un navigateur de test.
 
 Le workflow publie aussi l’archive non installable `BDM-win-x64-unpackaged` comme artefact de CI. Il ne s’agit pas d’un installateur signé. Le runtime aria2 n’est pas inclus au dépôt : `package-bdm.ps1` exige un dossier `-Aria2RuntimeDirectory` contenant `aria2c.exe` et ses DLL; sans moteur dans `app\aria2`, BDM affiche le moteur indisponible et refuse les demandes navigateur.
 
@@ -23,7 +25,7 @@ Avec le SDK .NET 8 et une machine Windows 10/11 x64 :
 .\windows\verify-bidm.ps1 -Configuration Release
 ```
 
-Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités du runtime aria2, crée le paquet, puis lance les contrôles fonctionnels. Les contrôles aria2 réels utilisent le `aria2c.exe` copié dans le paquet pour les transferts HTTP et FTP locaux, un Metalink avec digest SHA-256, et un `.torrent` d’un seul fichier distribué par web seed HTTP. Ils vérifient aussi pause/reprise HTTP, suppression d’un transfert en pause et effacement de l’historique. Le test Edge de bout en bout lance Microsoft Edge avec un profil isolé et l’extension empaquetée, démarre la vraie fenêtre WinUI BDM, transmet une URL HTTP locale via le véritable hôte Native Messaging, puis vérifie la destination et l’intégrité des octets téléchargés. Un test séparé conserve le répondant simulé pour isoler le protocole du named pipe.
+Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités aria2, crée le paquet, puis lance les contrôles fonctionnels. Les transferts locaux couvrent HTTP, FTP, SFTP, Metalink, torrent web-seed et torrent pair-à-pair avec tracker contrôlé; les fichiers téléchargés sont vérifiés. Le scénario torrent multi-fichiers sélectionne le deuxième fichier via `select-file` et contrôle son contenu ainsi que le fichier non sélectionné. Les tests vérifient aussi pause/reprise, retrait et effacement de l’historique. Les tests de navigateur lancent Chrome for Testing et Edge avec des profils isolés et leurs extensions, transmettent une URL HTTP locale par Native Messaging à la vraie fenêtre BDM, puis contrôlent le transfert. Un test séparé conserve le répondant simulé pour isoler le protocole du named pipe.
 
 Pour lancer seulement les contrôles cœur et aria2 avec un runtime local :
 
@@ -63,7 +65,7 @@ Exemple de publication après avoir fourni un build aria2 x64 vérifié :
 
 ## Étapes restantes
 
-1. Charger et tester l’extension dans un vrai Edge/Chrome, avec les permissions Native Messaging et les identifiants définitifs.
-2. Vérifier visuellement les parcours WinUI et l’arrêt/rechargement de session.
-3. Tester SFTP et le BitTorrent pair-à-pair avec un serveur SSH et des pairs contrôlés (les tests web seed ne valident pas le trafic pair-à-pair).
-4. Compléter l’extension Firefox signée et créer/tester un installateur Windows signé.
+1. Compléter la validation visuelle WinUI des dialogues Torrent, notamment la sélection de fichiers, les états vides et les erreurs.
+2. Installer et tester une vraie extension Firefox (XPI signé) avec Native Messaging; le bridge empaqueté seul ne valide pas encore l’expérience Firefox réelle.
+3. Définir les identifiants de production et transformer l’inscription temporaire du Native Messaging en installation permanente.
+4. Créer et tester un installateur Windows signé; le workflow ne publie pour l’instant qu’une archive non installable.
