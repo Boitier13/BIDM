@@ -798,6 +798,7 @@ public sealed partial class MainWindow : Window
         if (result == ContentDialogResult.Secondary)
         {
             var automationTorrentPath = Environment.GetEnvironmentVariable("BDM_UI_AUTOMATION_TORRENT_PATH");
+            Environment.SetEnvironmentVariable("BDM_UI_AUTOMATION_TORRENT_PATH", null);
             var file = string.IsNullOrWhiteSpace(automationTorrentPath)
                 ? await PickTorrentOrMetalinkAsync()
                 : await StorageFile.GetFileFromPathAsync(automationTorrentPath);
