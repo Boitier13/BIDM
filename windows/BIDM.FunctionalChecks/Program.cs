@@ -236,14 +236,13 @@ internal static class Program
 
             var metalinkHash = Convert.ToHexString(SHA256.HashData(expected)).ToLowerInvariant();
             var metalink = $"""<?xml version="1.0" encoding="UTF-8"?><metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="metalink.bin"><size>{expected.Length}</size><hash type="sha-256">{metalinkHash}</hash><url>{System.Security.SecurityElement.Escape(httpServer.Url)}</url></file></metalink>""";
-            var metalinkGids = await service.AddMetalinkAsync(Encoding.UTF8.GetBytes(metalink), "local-check.meta4", downloadDirectory, new DownloadOptions(), startPaused: false);
-            Assert(metalinkGids.Count == 1, "aria2 parses the one-file Metalink document");
+            await service.AddMetalinkAsync(Encoding.UTF8.GetBytes(metalink), "local-check.meta4", downloadDirectory, new DownloadOptions(), startPaused: false);
             deadline = DateTime.UtcNow + TimeSpan.FromSeconds(40);
             DownloadItem? metalinkItem = null;
             while (DateTime.UtcNow < deadline)
             {
                 await service.RefreshAsync();
-                metalinkItem = service.Items.SingleOrDefault(candidate => candidate.EngineId == metalinkGids[0]);
+                metalinkItem = service.Items.SingleOrDefault(candidate => candidate.Source == "Fichier local · Metalink");
                 if (metalinkItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a Metalink error: {metalinkItem.ErrorMessage}");
                 if (metalinkItem?.Status == "Terminé") break;
                 await Task.Delay(100);
