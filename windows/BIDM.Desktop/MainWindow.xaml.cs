@@ -1,8 +1,811 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using Microsoft.UI;
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
 
 namespace BDM.Desktop;
 
 public sealed partial class MainWindow : Window
 {
-    public MainWindow() => InitializeComponent();
+    private readonly IDownloadService _service;
+    private readonly SettingsStore _settingsStore = new();
+    private BdmSettings _settings = new();
+    private string _filter = "all";
+    private bool _settingsLoading = true;
+    private bool _settingsLoaded;
+    private BrowserMessageServer? _browserMessageServer;
+    private DispatcherQueueTimer? _refreshTimer;
+    private bool _closeInProgress;
+    private bool _allowClose;
+
+    public ObservableCollection<DownloadItem> Items { get; } = [];
+    public ObservableCollection<DownloadItem> QueueItems { get; } = [];
+
+    public MainWindow() : this(new Aria2DownloadService()) { }
+
+    public MainWindow(IDownloadService service)
+    {
+        _service = service;
+        App.WriteStartupDiagnostic("MainWindow constructor entered; loading MainWindow.xaml.");
+        try
+        {
+            InitializeComponent();
+            App.WriteStartupDiagnostic("MainWindow.xaml loaded successfully.");
+        }
+        catch (Exception exception)
+        {
+            App.WriteStartupDiagnostic($"MainWindow.xaml failed: {exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}");
+            throw;
+        }
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            try { SystemBackdrop = new MicaBackdrop(); }
+            catch (Exception exception) { App.WriteStartupDiagnostic($"Mica backdrop unavailable; continuing without it: {exception}"); }
+        }
+        var hwnd = WindowNative.GetWindowHandle(this);
+        var appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(hwnd));
+        appWindow.Resize(new SizeInt32(1180, 760));
+        appWindow.Closing += AppWindow_Closing;
+        EngineStateText.Text = _service.IsConnected ? "Moteur connecté" : "Initialisation du moteur…";
+        RefreshList();
+    }
+
+    private async void RootGrid_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_settingsLoaded) return;
+        _settingsLoaded = true;
+
+        var loaded = await _settingsStore.LoadAsync();
+        _settings = loaded.Settings;
+        StartupToggle.IsOn = _settings.LaunchAtStartup;
+        CloseBehaviorCombo.SelectedIndex = _settings.CloseBehaviorIndex;
+        DownloadFolderBox.Text = _settings.DownloadDirectory;
+        var speedOptions = new long[] { 0, 1_000_000, 5_000_000, 10_000_000 };
+        GlobalSpeedCombo.SelectedIndex = Array.IndexOf(speedOptions, _settings.GlobalSpeedLimitBytesPerSecond);
+
+        string? engineWarning = null;
+        try
+        {
+            await _service.InitializeAsync(_settings);
+            EngineStateText.Text = _service.IsConnected ? "Moteur connecté" : "Moteur non connecté";
+            QueueLimitInfo.Text = _service.IsConnected ? "Limite transmise à aria2." : "Valeur d’aperçu uniquement.";
+        }
+        catch
+        {
+            EngineStateText.Text = "Moteur indisponible";
+            QueueLimitInfo.Text = "Limite non appliquée : moteur aria2 indisponible.";
+            engineWarning = "Le moteur aria2 n’a pas pu démarrer. Vérifiez que aria2c.exe et ses bibliothèques sont installés dans le dossier aria2 de BDM.";
+        }
+
+        if (_service.IsConnected)
+        {
+            try { await _service.SetConcurrentLimitAsync(_settings.MaxConcurrentDownloads); }
+            catch { engineWarning = "Les préférences du moteur n’ont pas pu être appliquées."; }
+        }
+
+        SessionRestoreResult session;
+        try { session = await _service.RestoreSessionAsync(); }
+        catch { session = new SessionRestoreResult(false, "La session aria2 n’a pas pu être lue ; la file affichera les tâches disponibles dans le moteur."); }
+
+        _settingsLoading = false;
+        RefreshList();
+        var warnings = new[] { loaded.Warning, session.Warning, engineWarning }.Where(message => !string.IsNullOrWhiteSpace(message));
+        if (warnings.Any())
+            await ShowMessageAsync("État local de BDM", string.Join("\n\n", warnings));
+
+        _browserMessageServer = new BrowserMessageServer(HandleBrowserRequestAsync);
+        _browserMessageServer.Start();
+        if (_service.IsConnected)
+        {
+            _refreshTimer = DispatcherQueue.CreateTimer();
+            _refreshTimer.Interval = TimeSpan.FromSeconds(1);
+            _refreshTimer.Tick += async (_, _) =>
+            {
+                try
+                {
+                    await _service.RefreshAsync();
+                    RefreshList();
+                    EngineStateText.Text = _service.IsConnected ? "Moteur connecté" : "Moteur indisponible";
+                }
+                catch
+                {
+                    EngineStateText.Text = "Moteur indisponible";
+                }
+            };
+            _refreshTimer.Start();
+        }
+    }
+
+    private async Task<BrowserBridgeReply> HandleBrowserRequestAsync(BrowserBridgeRequest request, CancellationToken cancellationToken)
+    {
+        if (!_service.IsConnected)
+            return new BrowserBridgeReply("rejected", false, "Le moteur aria2 n’est pas prêt ; le téléchargement du navigateur reste inchangé.");
+        if (request.Version != 1 || request.Type != "add-downloads" || request.Urls is null || request.Urls.Count is < 1 or > 20)
+            return new BrowserBridgeReply("rejected", false, "La demande du navigateur est invalide.");
+
+        var parsed = new List<Uri>();
+        foreach (var value in request.Urls)
+        {
+            if (string.IsNullOrWhiteSpace(value) || value.Length > 8192 ||
+                !Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+                !new[] { "http", "https", "ftp", "sftp", "magnet" }.Contains(uri.Scheme, StringComparer.OrdinalIgnoreCase))
+                return new BrowserBridgeReply("rejected", false, "Un ou plusieurs liens ne sont pas compatibles avec BDM.");
+            parsed.Add(uri);
+        }
+
+        var completion = new TaskCompletionSource<BrowserBridgeReply>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var requestDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        requestDeadline.CancelAfter(TimeSpan.FromSeconds(18));
+        var requestToken = requestDeadline.Token;
+        if (!DispatcherQueue.TryEnqueue(async () =>
+        {
+            var acceptedCount = 0;
+            try
+            {
+                foreach (var uri in parsed)
+                {
+                    requestToken.ThrowIfCancellationRequested();
+                    await _service.AddUriAsync(uri.AbsoluteUri, DownloadFolderBox.Text, new DownloadOptions(), startPaused: false, cancellationToken: requestToken);
+                    acceptedCount++;
+                }
+                _filter = "all";
+                UpdateFilterButtons();
+                completion.TrySetResult(new BrowserBridgeReply("accepted", true, $"{acceptedCount} lien(s) ajouté(s) à la file de BDM."));
+            }
+            catch (OperationCanceledException)
+            {
+                completion.TrySetResult(acceptedCount > 0
+                    ? new BrowserBridgeReply("accepted", true, $"{acceptedCount} lien(s) ajouté(s) ; le reste de la demande a été interrompu.")
+                    : new BrowserBridgeReply("rejected", false, "La demande a été interrompue avant l’ajout d’un lien."));
+            }
+            catch
+            {
+                completion.TrySetResult(acceptedCount > 0
+                    ? new BrowserBridgeReply("accepted", true, $"{acceptedCount} lien(s) ajouté(s) ; certains liens n’ont pas pu être ajoutés.")
+                    : new BrowserBridgeReply("rejected", false, "BDM n’a pas pu ajouter ces liens."));
+            }
+
+            if (acceptedCount > 0)
+            {
+                // Acknowledge successful additions before slower refresh/session RPCs so the
+                // browser never falls back to a duplicate download just because saving is slow.
+                try
+                {
+                    await _service.RefreshAsync(CancellationToken.None);
+                    RefreshList();
+                    await _service.SaveSessionAsync(CancellationToken.None);
+                }
+                catch
+                {
+                    // aria2 keeps its session periodically and on clean shutdown; the timer also refreshes the UI.
+                }
+            }
+        }))
+            return new BrowserBridgeReply("rejected", false, "La fenêtre BDM n’est pas disponible.");
+
+        try { return await completion.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken); }
+        catch (TimeoutException)
+        {
+            requestDeadline.Cancel();
+            return new BrowserBridgeReply("rejected", false, "BDM n’a pas répondu avant le délai de commande.");
+        }
+    }
+
+    private async void AppWindow_Closing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (_allowClose) return;
+        args.Cancel = true;
+        if (_closeInProgress) return;
+        _closeInProgress = true;
+        _refreshTimer?.Stop();
+        try
+        {
+            if (_browserMessageServer is not null)
+            {
+                await _browserMessageServer.DisposeAsync();
+                _browserMessageServer = null;
+            }
+            if (_service.IsConnected) await _service.SaveSessionAsync();
+            await _service.ShutdownAsync();
+            _allowClose = true;
+            Close();
+        }
+        catch
+        {
+            _closeInProgress = false;
+            _refreshTimer?.Start();
+            if (_browserMessageServer is null)
+            {
+                _browserMessageServer = new BrowserMessageServer(HandleBrowserRequestAsync);
+                _browserMessageServer.Start();
+            }
+            await ShowMessageAsync("Arrêt différé", "BDM n’a pas pu arrêter le moteur proprement. La fenêtre reste ouverte afin d’éviter de laisser un processus aria2 sans contrôle.");
+        }
+    }
+
+    private async Task PersistSettingsAsync(BdmSettings settings)
+    {
+        if (_settingsLoading || !_settingsLoaded) return;
+        _settings = settings;
+        try
+        {
+            await _settingsStore.SaveAsync(_settings);
+        }
+        catch
+        {
+            await ShowMessageAsync("Préférences non enregistrées", "BDM n’a pas pu écrire le fichier de préférences dans le profil Windows. Vérifiez les droits d’accès et réessayez.");
+        }
+    }
+
+    private async void StartupToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        await PersistSettingsAsync(_settings with { LaunchAtStartup = StartupToggle.IsOn });
+    }
+
+    private async void CloseBehaviorCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (CloseBehaviorCombo.SelectedIndex >= 0)
+            await PersistSettingsAsync(_settings with { CloseBehaviorIndex = CloseBehaviorCombo.SelectedIndex });
+    }
+
+    private async void GlobalSpeedCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        var values = new long[] { 0, 1_000_000, 5_000_000, 10_000_000 };
+        if (GlobalSpeedCombo.SelectedIndex >= 0 && GlobalSpeedCombo.SelectedIndex < values.Length)
+        {
+            var limit = values[GlobalSpeedCombo.SelectedIndex];
+            await PersistSettingsAsync(_settings with { GlobalSpeedLimitBytesPerSecond = limit });
+            if (_service.IsConnected)
+                await TryRunServiceActionAsync("appliquer la limite globale de débit", () => _service.SetGlobalSpeedLimitAsync(limit));
+        }
+    }
+
+    private async void DownloadFolderBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        await PersistSettingsAsync(_settings with { DownloadDirectory = DownloadFolderBox.Text });
+    }
+
+    private void RefreshList()
+    {
+        var query = SearchBox.Text.Trim();
+        IEnumerable<DownloadItem> visible = _service.Items;
+        if (_filter != "all") visible = visible.Where(item => StatusKey(item.Status) == _filter);
+        if (!string.IsNullOrWhiteSpace(query))
+            visible = visible.Where(item => item.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) || item.Source.Contains(query, StringComparison.CurrentCultureIgnoreCase));
+
+        Items.Clear();
+        foreach (var item in visible) Items.Add(item);
+        var isEmpty = Items.Count == 0;
+        DownloadList.Visibility = isEmpty ? Visibility.Collapsed : Visibility.Visible;
+        HomeEmptyState.Visibility = isEmpty ? Visibility.Visible : Visibility.Collapsed;
+        HomeEmptyTitle.Text = string.IsNullOrWhiteSpace(query) ? "Aucun téléchargement dans cette vue" : "Aucun résultat";
+        HomeEmptyMessage.Text = string.IsNullOrWhiteSpace(query)
+            ? $"Aucun élément pour le filtre « {FilterLabel(_filter)} ». Ajoutez une adresse ou importez un fichier."
+            : "Aucun téléchargement ne correspond à votre recherche. Essayez un autre nom ou une autre adresse.";
+
+        ActiveSummary.Text = $"{_service.Items.Count(x => x.Status == "En cours")} ACTIF";
+        PausedSummary.Text = $"{_service.Items.Count(x => x.Status == "En pause")} EN PAUSE";
+        CompleteSummary.Text = $"{_service.Items.Count(x => x.Status == "Terminé")} TERMINÉ";
+        ItemCount.Text = $"{Items.Count} élément{(Items.Count == 1 ? "" : "s")}";
+        RefreshQueue();
+    }
+
+    private void RefreshQueue()
+    {
+        var queued = _service.Items.Where(x => x.Status is "En attente" or "En pause").ToList();
+        QueueItems.Clear();
+        foreach (var item in queued) QueueItems.Add(item);
+        QueueLimitText.Text = _service.ConcurrentLimit.ToString();
+        QueueCountText.Text = $"{queued.Count} tâche{(queued.Count == 1 ? "" : "s")}";
+        QueueEmptyState.Visibility = queued.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        QueueList.Visibility = queued.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private static string StatusKey(string status) => status switch
+    {
+        "En cours" => "active",
+        "En attente" => "waiting",
+        "En pause" => "paused",
+        "Terminé" => "complete",
+        "Erreur" => "error",
+        _ => "all",
+    };
+
+    private static string FilterLabel(string filter) => filter switch
+    {
+        "active" => "actifs",
+        "waiting" => "en attente",
+        "paused" => "en pause",
+        "complete" => "terminés",
+        "error" => "en erreur",
+        _ => "tous",
+    };
+
+    private void ShowPage(string page)
+    {
+        HomePage.Visibility = page == "home" ? Visibility.Visible : Visibility.Collapsed;
+        QueuePage.Visibility = page == "queue" ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPage.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+
+        HomeNav.Style = (Style)Application.Current.Resources[page == "home" ? "SelectedNavButtonStyle" : "OutlineButtonStyle"];
+        QueueNav.Style = (Style)Application.Current.Resources[page == "queue" ? "SelectedNavButtonStyle" : "OutlineButtonStyle"];
+        SettingsNav.Style = (Style)Application.Current.Resources[page == "settings" ? "SelectedNavButtonStyle" : "OutlineButtonStyle"];
+        if (page == "home") RefreshList();
+        if (page == "queue") RefreshQueue();
+    }
+
+    private void Home_Click(object sender, RoutedEventArgs e) => ShowPage("home");
+    private void Queue_Click(object sender, RoutedEventArgs e) => ShowPage("queue");
+    private void Settings_Click(object sender, RoutedEventArgs e) => ShowPage("settings");
+
+    private void Filter_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.Tag is not string key) return;
+        _filter = key;
+        foreach (var filter in FindFilterButtons())
+            filter.Style = (Style)Application.Current.Resources[filter.Tag?.ToString() == key ? "FilterSelectedButtonStyle" : "FilterButtonStyle"];
+        RefreshList();
+    }
+
+    private IEnumerable<Button> FindFilterButtons()
+    {
+        yield return FilterAll;
+        if (Content is not FrameworkElement root) yield break;
+        foreach (var button in FindVisualChildren<Button>(root))
+            if (!ReferenceEquals(button, FilterAll) && button.Tag is string tag && new[] { "active", "waiting", "paused", "complete", "error" }.Contains(tag))
+                yield return button;
+    }
+
+    private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+    {
+        var count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (var i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i);
+            if (child is T match) yield return match;
+            foreach (var nested in FindVisualChildren<T>(child)) yield return nested;
+        }
+    }
+
+    private void Search_TextChanged(object sender, TextChangedEventArgs e) => RefreshList();
+
+    private async void AddLink_Click(object sender, RoutedEventArgs e)
+    {
+        var urls = new TextBox
+        {
+            PlaceholderText = "https://exemple.fr/fichier.zip",
+            AcceptsReturn = true,
+            MinHeight = 75,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var destination = new TextBox { Text = DownloadFolderBox.Text, PlaceholderText = "Téléchargements" };
+        var browse = new Button { Content = "Parcourir…", Style = (Style)Application.Current.Resources["OutlineButtonStyle"] };
+        browse.Click += async (_, _) =>
+        {
+            var folder = await PickFolderAsync();
+            if (!string.IsNullOrWhiteSpace(folder)) destination.Text = folder;
+        };
+        var destinationRow = new Grid { ColumnSpacing = 8 };
+        destinationRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        destinationRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        destinationRow.Children.Add(destination);
+        Grid.SetColumn(browse, 1);
+        destinationRow.Children.Add(browse);
+
+        var startMode = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        startMode.Items.Add(new ComboBoxItem { Content = "Dès l’ajout" });
+        startMode.Items.Add(new ComboBoxItem { Content = "Ajouter en pause" });
+        var speedLimit = CreateSpeedLimitCombo();
+        var connections = CreateConnectionsCombo();
+        var continueOnInterruption = new CheckBox { Content = "Reprendre après une interruption", IsChecked = true };
+        var content = new StackPanel { Spacing = 11 };
+        content.Children.Add(new TextBlock { Text = "Une adresse par ligne. Les liens seront ajoutés séparément.", FontSize = 13, TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(urls);
+        content.Children.Add(new TextBlock { Text = "Dossier de destination", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        content.Children.Add(destinationRow);
+        content.Children.Add(new TextBlock { Text = "Démarrage", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        content.Children.Add(startMode);
+        content.Children.Add(new TextBlock { Text = "Options avancées · appliquées au moteur aria2", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) });
+        content.Children.Add(new TextBlock { Text = "Limite de débit par tâche", FontSize = 12 });
+        content.Children.Add(speedLimit);
+        content.Children.Add(new TextBlock { Text = "Connexions au serveur", FontSize = 12 });
+        content.Children.Add(connections);
+        content.Children.Add(continueOnInterruption);
+        content.Children.Add(new TextBlock { Text = "La destination, la reprise, les connexions et la limite par tâche sont transmis à aria2.", FontSize = 12, TextWrapping = TextWrapping.Wrap });
+
+        var dialog = new ContentDialog
+        {
+            Title = "Ajouter un téléchargement",
+            Content = content,
+            PrimaryButtonText = "Ajouter à la file",
+            CloseButtonText = "Annuler",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+
+        var entries = urls.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (entries.Length == 0)
+        {
+            await ShowMessageAsync("Adresse manquante", "Saisissez au moins une adresse de téléchargement.");
+            return;
+        }
+
+        var parsed = new List<Uri>();
+        foreach (var raw in entries)
+        {
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || !new[] { "http", "https", "ftp", "sftp", "magnet" }.Contains(uri.Scheme, StringComparer.OrdinalIgnoreCase))
+            {
+                await ShowMessageAsync("Lien non reconnu", "Utilisez HTTP, HTTPS, FTP, SFTP ou un lien magnet.");
+                return;
+            }
+            parsed.Add(uri);
+        }
+
+        var advancedOptions = ReadDownloadOptions(speedLimit, connections, continueOnInterruption);
+        foreach (var uri in parsed)
+        {
+            if (!await TryRunServiceActionAsync("ajouter le téléchargement", () => _service.AddUriAsync(
+                uri.AbsoluteUri,
+                destination.Text,
+                advancedOptions,
+                startPaused: startMode.SelectedIndex == 1))) return;
+        }
+
+        if (!await TryRunServiceActionAsync("actualiser la file", () => _service.RefreshAsync())) return;
+        DownloadFolderBox.Text = destination.Text;
+        await PersistSettingsAsync(_settings with { DownloadDirectory = destination.Text });
+        _filter = "all";
+        UpdateFilterButtons();
+        ShowPage("home");
+        await ShowMessageAsync(_service.IsConnected ? "Ajouté à aria2" : "Ajout simulé", _service.IsConnected
+            ? "Les tâches ont été transmises au moteur aria2."
+            : "Les éléments ont été ajoutés à la file de démonstration ; aucun transfert réel n’est lancé.");
+    }
+
+    private async void Torrent_Click(object sender, RoutedEventArgs e)
+    {
+        var magnetInput = new TextBox
+        {
+            PlaceholderText = "magnet:?xt=urn:btih:… ou URL Metalink",
+            MinHeight = 40,
+        };
+        var torrentSpeedLimit = CreateSpeedLimitCombo();
+        var torrentConnections = CreateConnectionsCombo();
+        var torrentContinue = new CheckBox { Content = "Reprendre après une interruption", IsChecked = true };
+        var torrentContent = new StackPanel { Spacing = 9 };
+        torrentContent.Children.Add(new TextBlock { Text = "Collez un magnet ou une URL Metalink, ou choisissez un fichier local.", FontSize = 14, TextWrapping = TextWrapping.Wrap });
+        torrentContent.Children.Add(magnetInput);
+        torrentContent.Children.Add(new TextBlock { Text = "Formats locaux acceptés : .torrent, .metalink et .meta4.", FontSize = 12, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Colors.LightGray) });
+        torrentContent.Children.Add(new TextBlock { Text = "Options avancées · appliquées au moteur aria2", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) });
+        torrentContent.Children.Add(new TextBlock { Text = "Limite de débit", FontSize = 12 });
+        torrentContent.Children.Add(torrentSpeedLimit);
+        torrentContent.Children.Add(new TextBlock { Text = "Connexions au serveur", FontSize = 12 });
+        torrentContent.Children.Add(torrentConnections);
+        torrentContent.Children.Add(torrentContinue);
+        var dialog = new ContentDialog
+        {
+            Title = "Ajouter un torrent ou un Metalink",
+            Content = torrentContent,
+            PrimaryButtonText = "Ajouter le lien",
+            SecondaryButtonText = "Choisir un fichier…",
+            CloseButtonText = "Annuler",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        var result = await dialog.ShowAsync();
+        var torrentOptions = ReadDownloadOptions(torrentSpeedLimit, torrentConnections, torrentContinue);
+        if (result == ContentDialogResult.Secondary)
+        {
+            var file = await PickTorrentOrMetalinkAsync();
+            if (file is null) return;
+            var extension = Path.GetExtension(file.Name).ToLowerInvariant();
+            byte[] document;
+            try { document = await ReadMetadataFileAsync(file); }
+            catch (Exception)
+            {
+                await ShowMessageAsync("Fichier illisible", "BDM n’a pas pu lire ce fichier ou il dépasse la limite de 16 Mo.");
+                return;
+            }
+            var bytes = (ReadOnlyMemory<byte>)document;
+            Func<Task> addOperation = extension == ".torrent"
+                ? () => _service.AddTorrentAsync(bytes, file.Name, DownloadFolderBox.Text, torrentOptions, startPaused: false)
+                : () => _service.AddMetalinkAsync(bytes, file.Name, DownloadFolderBox.Text, torrentOptions, startPaused: false);
+            if (!await TryRunServiceActionAsync("importer le fichier", addOperation)) return;
+        }
+        else if (result == ContentDialogResult.Primary)
+        {
+            var value = magnetInput.Text.Trim();
+            if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+                !(uri.Scheme.Equals("magnet", StringComparison.OrdinalIgnoreCase) ||
+                  (uri.Scheme is "http" or "https") && uri.AbsolutePath.EndsWith(".metalink", StringComparison.OrdinalIgnoreCase) ||
+                  (uri.Scheme is "http" or "https") && uri.AbsolutePath.EndsWith(".meta4", StringComparison.OrdinalIgnoreCase)))
+            {
+                await ShowMessageAsync("Lien invalide", "Saisissez un magnet ou une URL se terminant par .metalink ou .meta4.");
+                return;
+            }
+            if (!await TryRunServiceActionAsync("ajouter le lien", () => _service.AddUriAsync(uri.AbsoluteUri, DownloadFolderBox.Text, torrentOptions, startPaused: false))) return;
+        }
+        else return;
+
+        if (!await TryRunServiceActionAsync("actualiser la file", () => _service.RefreshAsync())) return;
+        _filter = "all";
+        UpdateFilterButtons();
+        ShowPage("home");
+        await ShowMessageAsync(_service.IsConnected ? "Envoyé à aria2" : "Ajout simulé", _service.IsConnected
+            ? "Le contenu ou lien a été transmis au moteur aria2."
+            : "L’élément est visible dans la file de démonstration ; aucun transfert réel n’est lancé.");
+    }
+
+    private static ComboBox CreateSpeedLimitCombo()
+    {
+        var combo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        combo.Items.Add(new ComboBoxItem { Content = "Sans limite par tâche", Tag = 0L });
+        combo.Items.Add(new ComboBoxItem { Content = "1 Mo/s", Tag = 1_000_000L });
+        combo.Items.Add(new ComboBoxItem { Content = "5 Mo/s", Tag = 5_000_000L });
+        combo.Items.Add(new ComboBoxItem { Content = "10 Mo/s", Tag = 10_000_000L });
+        return combo;
+    }
+
+    private static ComboBox CreateConnectionsCombo()
+    {
+        var combo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        foreach (var count in new[] { 1, 2, 4, 8 })
+            combo.Items.Add(new ComboBoxItem { Content = count == 1 ? "1 connexion" : $"{count} connexions", Tag = count });
+        return combo;
+    }
+
+    private static DownloadOptions ReadDownloadOptions(ComboBox speedLimit, ComboBox connections, CheckBox continueOnInterruption)
+    {
+        var speed = (speedLimit.SelectedItem as ComboBoxItem)?.Tag is long limit ? limit : 0;
+        var connectionCount = (connections.SelectedItem as ComboBoxItem)?.Tag is int count ? count : 1;
+        return new DownloadOptions
+        {
+            MaxDownloadBytesPerSecond = speed,
+            MaxConnectionsPerServer = connectionCount,
+            ContinueOnInterruption = continueOnInterruption.IsChecked == true,
+        };
+    }
+
+    private static string GlyphFor(string name)
+    {
+        var extension = Path.GetExtension(name).ToLowerInvariant();
+        return extension switch
+        {
+            ".mp4" or ".mkv" or ".mov" => "\uE714",
+            ".mp3" or ".flac" or ".wav" => "\uE8D6",
+            ".pdf" or ".txt" or ".csv" => "\uE8A5",
+            _ => "\uE8B7",
+        };
+    }
+
+    private async Task<string?> PickFolderAsync()
+    {
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        var folder = await picker.PickSingleFolderAsync();
+        return folder?.Path;
+    }
+
+    private async Task<StorageFile?> PickTorrentOrMetalinkAsync()
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.Downloads };
+        picker.FileTypeFilter.Add(".torrent");
+        picker.FileTypeFilter.Add(".metalink");
+        picker.FileTypeFilter.Add(".meta4");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        return await picker.PickSingleFileAsync();
+    }
+
+    private static async Task<byte[]> ReadMetadataFileAsync(StorageFile file)
+    {
+        const int maximumBytes = 16 * 1024 * 1024;
+        var properties = await file.GetBasicPropertiesAsync();
+        if (properties.Size is 0 or > maximumBytes)
+            throw new InvalidDataException("Le fichier est vide ou dépasse la taille maximale.");
+
+        await using var input = await file.OpenStreamForReadAsync();
+        using var output = new MemoryStream((int)properties.Size);
+        var buffer = new byte[32 * 1024];
+        while (true)
+        {
+            var read = await input.ReadAsync(buffer.AsMemory());
+            if (read == 0) break;
+            if (output.Length + read > maximumBytes)
+                throw new InvalidDataException("Le fichier dépasse la taille maximale.");
+            output.Write(buffer, 0, read);
+        }
+        if (output.Length == 0) throw new InvalidDataException("Le fichier est vide.");
+        return output.ToArray();
+    }
+
+    private async void BrowseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var folder = await PickFolderAsync();
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        DownloadFolderBox.Text = folder;
+        await PersistSettingsAsync(_settings with { DownloadDirectory = folder });
+    }
+
+    private async void QueueLimitMinus_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await TryRunServiceActionAsync("modifier la limite de file", () => _service.SetConcurrentLimitAsync(_service.ConcurrentLimit - 1))) return;
+        await PersistSettingsAsync(_settings with { MaxConcurrentDownloads = _service.ConcurrentLimit });
+        RefreshQueue();
+        QueueLimitInfo.Text = _service.IsConnected ? "Limite appliquée au moteur aria2." : "Valeur d’aperçu uniquement.";
+    }
+
+    private async void QueueLimitPlus_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await TryRunServiceActionAsync("modifier la limite de file", () => _service.SetConcurrentLimitAsync(_service.ConcurrentLimit + 1))) return;
+        await PersistSettingsAsync(_settings with { MaxConcurrentDownloads = _service.ConcurrentLimit });
+        RefreshQueue();
+        QueueLimitInfo.Text = _service.IsConnected ? "Limite appliquée au moteur aria2." : "Valeur d’aperçu uniquement.";
+    }
+
+    private async void MoveQueue_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DownloadItem item, CommandParameter: string direction }) return;
+        if (!await TryRunServiceActionAsync("réorganiser la file", () => _service.MoveQueuedAsync(item, direction == "up" ? -1 : 1))) return;
+        RefreshQueue();
+    }
+
+    private void UpdateFilterButtons()
+    {
+        foreach (var filter in FindFilterButtons())
+            filter.Style = (Style)Application.Current.Resources[filter.Tag?.ToString() == _filter ? "FilterSelectedButtonStyle" : "FilterButtonStyle"];
+    }
+
+    private async void ToggleDownload_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DownloadItem item }) return;
+        if (item.Status == "Terminé")
+        {
+            try
+            {
+                if (File.Exists(item.TargetPath))
+                    Process.Start(new ProcessStartInfo(item.TargetPath) { UseShellExecute = true });
+                else
+                    await ShowMessageAsync("Fichier introuvable", "Le téléchargement est marqué terminé, mais le fichier n’est pas présent à l’emplacement connu.");
+            }
+            catch { await ShowMessageAsync("Ouverture impossible", "Windows n’a pas pu ouvrir ce fichier."); }
+            return;
+        }
+        if (!await TryRunServiceActionAsync("modifier l’état du téléchargement", () => _service.ToggleAsync(item))) return;
+        RefreshList();
+    }
+
+    private async void Limit_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DownloadItem item }) return;
+        if (!await TryRunServiceActionAsync("modifier la limite de débit", () => _service.SetLimitedAsync(item, !item.Limited))) return;
+        await ShowMessageAsync("Limite de débit", item.Limited
+            ? $"Limite activée à {Math.Max(1, item.Options.MaxDownloadBytesPerSecond / 1_000_000d):0.#} Mo/s."
+            : "Limite personnalisée désactivée pour cette tâche.");
+    }
+
+    private async void Details_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DownloadItem item }) return;
+        var limitBytes = item.Limited && item.Options.MaxDownloadBytesPerSecond == 0 ? 1_000_000 : item.Options.MaxDownloadBytesPerSecond;
+        var speed = limitBytes == 0 ? "Sans limite par tâche" : $"{limitBytes / 1_000_000d:0.#} Mo/s";
+        var details = $"État : {item.Status}\nTaille : {item.SizeText}\nSource : {item.Source}\nDébit actuel : {item.Speed}\nTemps restant : {item.Eta}\nLimite par tâche : {speed}\nConnexions au serveur : {item.Options.MaxConnectionsPerServer}\nReprise après interruption : {(item.Options.ContinueOnInterruption ? "Oui" : "Non")}";
+        if (!string.IsNullOrWhiteSpace(item.ErrorMessage)) details += $"\n{item.ErrorMessage}";
+        await ShowMessageAsync(item.Name, details);
+    }
+
+    private async void Folder_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DownloadItem item }) return;
+        var path = item.TargetPath;
+        var directory = Path.GetDirectoryName(path);
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            await ShowMessageAsync("Dossier indisponible", "Le dossier du téléchargement n’est pas disponible sur ce poste.");
+            return;
+        }
+
+        try
+        {
+            var startInfo = new ProcessStartInfo("explorer.exe") { UseShellExecute = true };
+            if (File.Exists(path)) startInfo.ArgumentList.Add($"/select,{path}");
+            else startInfo.ArgumentList.Add(directory);
+            Process.Start(startInfo);
+        }
+        catch { await ShowMessageAsync("Ouverture impossible", "Windows n’a pas pu ouvrir le dossier de destination."); }
+    }
+
+    private async void Remove_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: DownloadItem item }) return;
+        var dialog = new ContentDialog
+        {
+            Title = "Retirer ce téléchargement ?",
+            Content = "La tâche sera retirée d’aria2. Le fichier téléchargé ne sera pas supprimé.",
+            PrimaryButtonText = "Retirer",
+            CloseButtonText = "Annuler",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            if (!await TryRunServiceActionAsync("retirer le téléchargement", () => _service.RemoveAsync(item))) return;
+            RefreshList();
+        }
+    }
+
+    private async void PauseAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (!await TryRunServiceActionAsync("mettre les téléchargements en pause", () => _service.PauseAllAsync())) return;
+        RefreshList();
+    }
+
+    private async void ClearCompleted_Click(object sender, RoutedEventArgs e)
+    {
+        var completed = _service.Items.Where(x => x.Status == "Terminé").ToList();
+        if (completed.Count == 0) { await ShowMessageAsync("Aucun résultat", "Il n’y a aucun téléchargement terminé à retirer."); return; }
+        var dialog = new ContentDialog
+        {
+            Title = "Retirer les téléchargements terminés ?",
+            Content = $"{completed.Count} résultat(s) seront retirés de la liste. Les fichiers ne seront pas supprimés.",
+            PrimaryButtonText = "Retirer les résultats",
+            CloseButtonText = "Annuler",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            if (!await TryRunServiceActionAsync("retirer les téléchargements terminés", async () => { await _service.ClearCompletedAsync(); })) return;
+            RefreshList();
+        }
+    }
+
+    private async Task<bool> TryRunServiceActionAsync(string action, Func<Task> operation)
+    {
+        try
+        {
+            await operation();
+            try
+            {
+                await _service.SaveSessionAsync();
+            }
+            catch
+            {
+                await ShowMessageAsync("Session non enregistrée", "L’action a été appliquée, mais BDM n’a pas pu sauvegarder l’état de la file. La reprise au prochain lancement pourrait être incomplète.");
+            }
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            await ShowMessageAsync("Délai dépassé", $"La commande « {action} » n’a pas répondu à temps. Vérifiez l’état du moteur avant de réessayer.");
+            return false;
+        }
+        catch
+        {
+            // Ne pas afficher d’exception RPC brute : elle peut contenir des URL ou identifiants.
+            await ShowMessageAsync("Action indisponible", $"Impossible de {action}. Vérifiez l’état du moteur, puis réessayez.");
+            return false;
+        }
+    }
+
+    private async Task ShowMessageAsync(string title, string message)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = message,
+            CloseButtonText = "Compris",
+            XamlRoot = Content.XamlRoot,
+        };
+        await dialog.ShowAsync();
+    }
 }
