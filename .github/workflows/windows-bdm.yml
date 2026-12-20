@@ -146,66 +146,26 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          $ErrorActionPreference = "Stop"
-          $probeExe = Join-Path $env:BDM_PACKAGE "app\BDM.exe"
-          $probeProfile = Join-Path $env:RUNNER_TEMP ("bdm-xaml-probe-" + [guid]::NewGuid().ToString("N"))
-          $probeLogPath = Join-Path $probeProfile "BDM\logs\desktop-startup.log"
-          $previousProbeMode = $env:BDM_XAML_PROBE
-          $previousProfileRoot = $env:BDM_PROFILE_ROOT
-          $probe = $null
-
-          Add-Type -TypeDefinition @'
-          using System;
-          using System.Runtime.InteropServices;
-          using System.Text;
-          public static class BdmProbeWindow {
-            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
-            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+          $arguments = @(
+            "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
+            "--configuration", "Release", "--runtime", "win-x64", "--",
+            "--test-xaml-probe", "--desktop-path", (Join-Path $env:BDM_PACKAGE "app\BDM.exe")
+          )
+          $probeOutput = @(& dotnet @arguments 2>&1)
+          $probeExitCode = $LASTEXITCODE
+          foreach ($line in $probeOutput) {
+            $safe = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            Write-Host "::notice title=BDM minimal XAML probe::$safe"
           }
-          '@
-          try {
-            $env:BDM_XAML_PROBE = "1"
-            $env:BDM_PROFILE_ROOT = $probeProfile
-            $probe = Start-Process -FilePath $probeExe -WorkingDirectory (Split-Path $probeExe) -PassThru
-            $deadline = (Get-Date).AddSeconds(20)
-            $visibleTitle = $null
-            while ((Get-Date) -lt $deadline) {
-              $probe.Refresh()
-              if ($probe.HasExited) {
-                $probeLog = if (Test-Path -LiteralPath $probeLogPath) { Get-Content -LiteralPath $probeLogPath -Raw } else { "No managed startup log was written." }
-                $exitHex = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$probe.ExitCode), 0).ToString("X8")
-                throw "BDM's minimal XAML window process exited with 0x$exitHex before showing. Startup log: $probeLog"
-              }
-              if ($probe.MainWindowHandle -ne [IntPtr]::Zero -and [BdmProbeWindow]::IsWindowVisible($probe.MainWindowHandle)) {
-                $title = [System.Text.StringBuilder]::new(512)
-                [void][BdmProbeWindow]::GetWindowText($probe.MainWindowHandle, $title, $title.Capacity)
-                if ($title.ToString() -eq "BDM XAML Probe") { $visibleTitle = $title.ToString(); break }
-              }
-              Start-Sleep -Milliseconds 150
-            }
-            if (-not $visibleTitle) {
-              $probeLog = if (Test-Path -LiteralPath $probeLogPath) { Get-Content -LiteralPath $probeLogPath -Raw } else { "No managed startup log was written." }
-              throw "BDM's minimal XAML window did not become visible within 20 seconds. Startup log: $probeLog"
-            }
-            $message = "PASS: the published BDM app displayed its minimal compiled XAML window '$visibleTitle'."
-            Write-Host "::notice title=BDM minimal XAML probe::$message"
-            $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-          }
-          catch {
-            $message = "FAIL: BDM minimal XAML probe: $($_.Exception.Message)"
+          if ($probeExitCode -ne 0) {
+            $message = "FAIL: packaged BDM minimal XAML probe exited with code $probeExitCode."
             Write-Host "::error title=BDM minimal XAML probe::$message"
             $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-            throw
+            throw $message
           }
-          finally {
-            if ($probe) {
-              $probe.Refresh()
-              if (-not $probe.HasExited) { Stop-Process -Id $probe.Id -Force -ErrorAction SilentlyContinue }
-              $probe.Dispose()
-            }
-            if ($null -eq $previousProbeMode) { Remove-Item Env:BDM_XAML_PROBE -ErrorAction SilentlyContinue } else { $env:BDM_XAML_PROBE = $previousProbeMode }
-            if ($null -eq $previousProfileRoot) { Remove-Item Env:BDM_PROFILE_ROOT -ErrorAction SilentlyContinue } else { $env:BDM_PROFILE_ROOT = $previousProfileRoot }
-          }
+          $message = "PASS: packaged BDM minimal XAML window was visible."
+          Write-Host "::notice title=BDM minimal XAML probe::$message"
+          $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Diagnose live WinUI startup in the hosted Windows session
         if: (github.event_name == 'workflow_dispatch' && inputs.live_desktop_smoke) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-winui]'))

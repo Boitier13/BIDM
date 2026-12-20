@@ -25,6 +25,15 @@ internal static class Program
     {
         try
         {
+            if (args.Contains("--test-xaml-probe", StringComparer.OrdinalIgnoreCase))
+            {
+                var desktopPath = ReadArgument(args, "--desktop-path")
+                    ?? throw new ArgumentException("--desktop-path is required for --test-xaml-probe.");
+                await TestXamlProbeWindowAsync(desktopPath);
+                Console.WriteLine("The packaged BDM minimal XAML window is visible.");
+                return 0;
+            }
+
             TestDownloadOptions();
             await TestSettingsRoundTripAsync();
             await TestRpcClientAsync();
@@ -575,6 +584,40 @@ internal static class Program
                 try { await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
                 catch (TimeoutException) { }
             }
+            try { Directory.Delete(root, recursive: true); }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    private static async Task TestXamlProbeWindowAsync(string desktopPath)
+    {
+        desktopPath = Path.GetFullPath(desktopPath);
+        Assert(File.Exists(desktopPath), $"published BDM app exists for the minimal XAML probe: {desktopPath}");
+        var root = Path.Combine(Path.GetTempPath(), "BDM.XamlProbe", Guid.NewGuid().ToString("N"));
+        var profile = Path.Combine(root, "profile");
+        var startupLogPath = Path.Combine(profile, "BDM", "logs", "desktop-startup.log");
+        Process? desktopProcess = null;
+        try
+        {
+            Directory.CreateDirectory(profile);
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = desktopPath,
+                WorkingDirectory = Path.GetDirectoryName(desktopPath)!,
+                UseShellExecute = false,
+            };
+            startInfo.Environment["BDM_PROFILE_ROOT"] = profile;
+            startInfo.Environment["BDM_XAML_PROBE"] = "1";
+            Console.WriteLine($"Starting packaged BDM minimal-XAML mode: sessionId={Process.GetCurrentProcess().SessionId}, userInteractive={Environment.UserInteractive}, profile={profile}.");
+            desktopProcess = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start BDM in minimal-XAML mode.");
+            var title = await WaitForVisibleMainWindowAsync(desktopProcess, startupLogPath, TimeSpan.FromSeconds(20));
+            Assert(title == "BDM XAML Probe", $"minimal compiled XAML window is the visible window; actual title='{title}'");
+            Console.WriteLine($"PASS: packaged BDM displayed its minimal compiled XAML window '{title}'.");
+        }
+        finally
+        {
+            await StopPublishedDesktopAsync(desktopPath);
+            desktopProcess?.Dispose();
             try { Directory.Delete(root, recursive: true); }
             catch (DirectoryNotFoundException) { }
         }
