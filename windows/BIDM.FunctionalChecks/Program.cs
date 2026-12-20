@@ -279,12 +279,14 @@ internal static class Program
                 await service.RefreshAsync();
                 torrentItem = service.Items.SingleOrDefault(candidate => candidate.Name == "torrent.bin");
                 if (torrentItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a BitTorrent/web-seed error: {torrentItem.ErrorMessage}");
-                if (torrentItem?.Status == "Terminé") break;
+                if (torrentItem is { Progress: 100 } && File.Exists(torrentItem.TargetPath)) break;
                 await Task.Delay(100);
             }
             var torrentDiagnostics = string.Join(", ", service.Items.Select(candidate => candidate.Name + "[" + candidate.Source + "]=" + candidate.Status + ":" + candidate.Progress + "%:" + candidate.TargetPath + ":" + candidate.ErrorMessage));
-            Assert(torrentItem?.Status == "Terminé", $"real aria2 .torrent web-seed task reaches the completed state; current tasks: {torrentDiagnostics}");
-            Assert((await File.ReadAllBytesAsync(torrentItem!.TargetPath)).SequenceEqual(expected), "BitTorrent metainfo integrity and web-seed payload are verified");
+            Assert(torrentItem?.Progress == 100, $"aria2 downloads all torrent pieces from the web seed; current tasks: {torrentDiagnostics}");
+            Assert((await File.ReadAllBytesAsync(torrentItem!.TargetPath)).SequenceEqual(expected), "BitTorrent piece integrity and web-seed payload are verified");
+            await service.RemoveAsync(torrentItem);
+            Assert(service.Items.All(candidate => candidate.EngineId != torrentItem.EngineId), "seeding stops after the web-seed payload is verified");
 
             var cancelUri = new Uri(new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/cancel.bin");
             await service.AddUriAsync(cancelUri.AbsoluteUri, downloadDirectory, new DownloadOptions(), startPaused: true);
@@ -296,7 +298,7 @@ internal static class Program
             Assert(service.Items.All(candidate => candidate.EngineId != cancelled.EngineId), "removing a paused transfer removes it from the live queue");
 
             var cleared = await service.ClearCompletedAsync();
-            Assert(cleared == 4, "clear-completed removes the completed HTTP, Metalink, FTP and BitTorrent aria2 results");
+            Assert(cleared == 3, "clear-completed removes the completed HTTP, Metalink and FTP aria2 results");
             Assert(service.Items.Count == 0, "cleared downloads disappear from the service snapshot");
             await service.SaveSessionAsync();
             Console.WriteLine("Real aria2 HTTP, FTP, Metalink and torrent web-seed downloads, pause/resume, cancellation and history clearing passed.");
