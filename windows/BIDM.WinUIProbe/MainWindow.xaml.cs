@@ -7,13 +7,16 @@ public sealed partial class MainWindow : Window
 {
     public MainWindow()
     {
-        Title = "BDM WinUI Runtime Probe";
-        Content = new TextBlock
+        App.WriteDiagnostic("MainWindow constructor entered; loading the minimal compiled XAML page.");
+        try
         {
-            Text = "Code-built WinUI window is visible",
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        App.WriteDiagnostic("Code-built MainWindow content created without loading XAML.");
+            InitializeComponent();
+            App.WriteDiagnostic("Minimal MainWindow.xaml loaded successfully.");
+        }
+        catch (Exception exception)
+        {
+            App.WriteDiagnostic($"Minimal MainWindow.xaml failed: {exception}");
+            throw;
+        }
     }
 }
