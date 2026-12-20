@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -52,6 +52,14 @@ async function terminateEdge() {
 }
 
 try {
+  const runtimeExtensionPath = path.join(profilePath, 'extension-under-test');
+  await mkdir(runtimeExtensionPath, { recursive: true });
+  await cp(extensionPath, runtimeExtensionPath, { recursive: true });
+  const runtimeManifestPath = path.join(runtimeExtensionPath, 'manifest.json');
+  const runtimeManifest = JSON.parse(await readFile(runtimeManifestPath, 'utf8'));
+  runtimeManifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwygUuWbSsqN/dgkQokvCiD/KjTHjt760u5A8+kykRJ0VmQZNK5vde8xLoHXIlMnoxnnPnZ6mbqt9wTvROyYl9Z+XnIpbHD2yLXi67ONKT7WOByHA0YUHQ9/urTka7scfhfN/AViv6Z/zbHlk6cIT+o6kwQlE7ntpy/kNjp57l6ffS/2hXuRm+sanQFnQC9PiBIZMhRvzXRiXET626v5Cp7yYzSqjfBksOaSakXC/yUzninEJZzJ0GRXjJHayy1/vPCwre+GKa+ckt2IKe3K9sLzlmiehJi9w7JNTawcAX0HGccyPHhdhxsRJCf64kUwshlxUguXsdiWgG4vLZQlrPQIDAQAB';
+  await writeFile(runtimeManifestPath, JSON.stringify(runtimeManifest, null, 2), 'utf8');
+
   edge = spawn(edgePath, [
     '--disable-gpu',
     '--window-position=-32000,-32000',
@@ -61,8 +69,8 @@ try {
     '--disable-background-networking',
     `--user-data-dir=${profilePath}`,
     '--remote-debugging-port=0',
-    `--disable-extensions-except=${extensionPath}`,
-    `--load-extension=${extensionPath}`,
+    `--disable-extensions-except=${runtimeExtensionPath}`,
+    `--load-extension=${runtimeExtensionPath}`,
     'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   edge.stderr.setEncoding('utf8');
@@ -107,8 +115,8 @@ try {
     '--disable-background-networking',
     `--user-data-dir=${profilePath}`,
     '--remote-debugging-port=0',
-    `--disable-extensions-except=${extensionPath}`,
-    `--load-extension=${extensionPath}`,
+    `--disable-extensions-except=${runtimeExtensionPath}`,
+    `--load-extension=${runtimeExtensionPath}`,
     'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   edge.stderr.setEncoding('utf8');
