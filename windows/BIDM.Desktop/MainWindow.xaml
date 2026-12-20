@@ -11,7 +11,12 @@
         <MicaBackdrop />
     </Window.SystemBackdrop>
 
-    <Grid RequestedTheme="Dark" Background="#FF07182D" TextElement.FontFamily="{StaticResource BDMFontFamily}" Loaded="RootGrid_Loaded">
+    <Grid RequestedTheme="Dark" Background="#FF07182D" Loaded="RootGrid_Loaded">
+        <Grid.Resources>
+            <Style TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource BDMFontFamily}" />
+            </Style>
+        </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="58" />
             <RowDefinition Height="52" />
