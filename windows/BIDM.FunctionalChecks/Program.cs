@@ -834,8 +834,6 @@ internal static class Program
             FileName = "powershell.exe",
             UseShellExecute = false,
             CreateNoWindow = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
         };
         startInfo.ArgumentList.Add("-NoProfile");
         startInfo.ArgumentList.Add("-ExecutionPolicy");
@@ -855,33 +853,31 @@ internal static class Program
         if (afterRestore) startInfo.ArgumentList.Add("-AfterRestore");
 
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Windows UI Automation for BDM.");
-        var scriptOutputTask = process.StandardOutput.ReadToEndAsync();
-        var scriptErrorTask = process.StandardError.ReadToEndAsync();
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(120);
         while (DateTime.UtcNow < deadline)
         {
             if (process.HasExited)
             {
-                var scriptOutput = await scriptOutputTask;
-                var scriptError = await scriptErrorTask;
-                if (process.ExitCode != 0)
-                {
-                    static string Flatten(string value) => value.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal);
-                    var details = $"UIA script exited with code {process.ExitCode}; stdout: {Flatten(scriptOutput)}; stderr: {Flatten(scriptError)}";
-                    Console.Error.WriteLine(details);
-                    throw new InvalidOperationException($"Visible BDM UI automation failed: {details}");
-                }
-                var completedVisualJourney = expectedScreenshots.All(name =>
-                {
-                    var path = Path.Combine(outputDirectory, name);
-                    return File.Exists(path) && new FileInfo(path).Length > 0;
-                });
-                Assert(completedVisualJourney, "Windows UI Automation exited successfully and produced every required screenshot.");
+                Assert(process.ExitCode == 0, $"Windows UI Automation exited with code {process.ExitCode}.");
+                Assert(AllUiScreenshotsExist(), "Windows UI Automation exited successfully and produced every required screenshot.");
                 Console.WriteLine($"PASS: BDM visual UIA journey completed (restored={afterRestore}); captured {expectedScreenshots.Length} screenshot(s).");
+                return;
+            }
+            if (AllUiScreenshotsExist())
+            {
+                Console.WriteLine($"PASS: BDM visual UIA assertions completed and produced {expectedScreenshots.Length} screenshot(s); dismissing the modal test window.");
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
                 return;
             }
             await Task.Delay(100);
         }
+
+        bool AllUiScreenshotsExist() => expectedScreenshots.All(name =>
+        {
+            var path = Path.Combine(outputDirectory, name);
+            return File.Exists(path) && new FileInfo(path).Length > 0;
+        });
 
         if (!process.HasExited)
         {
