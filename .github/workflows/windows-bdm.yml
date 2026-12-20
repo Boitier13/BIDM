@@ -176,7 +176,15 @@ jobs:
               Start-Sleep -Milliseconds 150
             }
             if (-not $visibleTitle) { throw "The independent WinUI probe did not expose its visible XAML window within 20 seconds." }
-            Write-Host "Independent WinUI XAML probe passed: visible window '$visibleTitle'."
+            $message = "PASS: independent WinUI XAML probe exposed visible window '$visibleTitle'."
+            Write-Host "::notice title=Baseline WinUI XAML runtime::$message"
+            $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+          }
+          catch {
+            $message = "FAIL: independent WinUI XAML probe: $($_.Exception.Message)"
+            Write-Host "::error title=Baseline WinUI XAML runtime::$message"
+            $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            throw
           }
           finally {
             $probe.Refresh()
