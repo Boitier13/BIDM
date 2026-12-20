@@ -1,9 +1,9 @@
 <Window
-    x:Class="BDM.Desktop.MainWindow"
+    x:Class="BDM.Desktop.XamlProbeWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    Title="BDM WinUI Runtime Probe">
+    Title="BDM XAML Probe">
     <Grid Background="#FF07182D">
-        <TextBlock Text="Basic WinUI XAML loaded" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <TextBlock Text="Minimal BDM XAML window loaded" HorizontalAlignment="Center" VerticalAlignment="Center" />
     </Grid>
 </Window>

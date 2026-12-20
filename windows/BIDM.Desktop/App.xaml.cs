@@ -32,8 +32,16 @@ public partial class App : Application
             return;
         }
 
-        _window = new MainWindow();
-        WriteStartupDiagnostic("MainWindow constructed; activating.");
+        if (string.Equals(Environment.GetEnvironmentVariable("BDM_XAML_PROBE"), "1", StringComparison.Ordinal))
+        {
+            _window = new XamlProbeWindow();
+            WriteStartupDiagnostic("XAML probe window constructed; activating.");
+        }
+        else
+        {
+            _window = new MainWindow();
+            WriteStartupDiagnostic("MainWindow constructed; activating.");
+        }
         _window.Activate();
     }
 

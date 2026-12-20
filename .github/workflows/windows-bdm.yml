@@ -141,15 +141,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Diagnose baseline WinUI XAML runtime
+      - name: Diagnose minimal XAML window in the BDM package
         if: (github.event_name == 'workflow_dispatch' && inputs.live_desktop_smoke) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-winui]'))
         shell: pwsh
         continue-on-error: true
         run: |
           $ErrorActionPreference = "Stop"
-          $probeOutput = Join-Path $env:RUNNER_TEMP "bdm-winui-runtime-probe"
-          & dotnet publish "windows/BIDM.WinUIProbe/BIDM.WinUIProbe.csproj" --configuration Release --runtime win-x64 --self-contained true --output $probeOutput
-          if ($LASTEXITCODE -ne 0) { throw "The independent WinUI runtime probe failed to publish." }
+          $probeExe = Join-Path $env:BDM_PACKAGE "app\BDM.exe"
+          $probeProfile = Join-Path $env:RUNNER_TEMP ("bdm-xaml-probe-" + [guid]::NewGuid().ToString("N"))
+          $probeLogPath = Join-Path $probeProfile "BDM\logs\desktop-startup.log"
+          $previousProbeMode = $env:BDM_XAML_PROBE
+          $previousProfileRoot = $env:BDM_PROFILE_ROOT
+          $probe = $null
 
           Add-Type -TypeDefinition @'
           using System;
@@ -160,39 +163,37 @@ jobs:
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
           }
           '@
-          $probeExe = Join-Path $probeOutput "BDM.exe"
-          $probe = $null
           try {
-            $probe = Start-Process -FilePath $probeExe -WorkingDirectory $probeOutput -PassThru
+            $env:BDM_XAML_PROBE = "1"
+            $env:BDM_PROFILE_ROOT = $probeProfile
+            $probe = Start-Process -FilePath $probeExe -WorkingDirectory (Split-Path $probeExe) -PassThru
             $deadline = (Get-Date).AddSeconds(20)
             $visibleTitle = $null
             while ((Get-Date) -lt $deadline) {
               $probe.Refresh()
               if ($probe.HasExited) {
-                $probeLogPath = Join-Path $probeOutput "probe-startup.log"
-                $probeLog = if (Test-Path -LiteralPath $probeLogPath) { Get-Content -LiteralPath $probeLogPath -Raw } else { "No managed probe startup log was written." }
-                $unsignedExitCode = [long]$probe.ExitCode -band 0xffffffff
-                throw ("The independent WinUI probe exited with code 0x{0:X8} before creating a window. Startup log: {1}" -f $unsignedExitCode, $probeLog)
+                $probeLog = if (Test-Path -LiteralPath $probeLogPath) { Get-Content -LiteralPath $probeLogPath -Raw } else { "No managed startup log was written." }
+                $exitHex = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$probe.ExitCode), 0).ToString("X8")
+                throw "BDM's minimal XAML window process exited with 0x$exitHex before showing. Startup log: $probeLog"
               }
               if ($probe.MainWindowHandle -ne [IntPtr]::Zero -and [BdmProbeWindow]::IsWindowVisible($probe.MainWindowHandle)) {
                 $title = [System.Text.StringBuilder]::new(512)
                 [void][BdmProbeWindow]::GetWindowText($probe.MainWindowHandle, $title, $title.Capacity)
-                if ($title.ToString() -eq "BDM WinUI Runtime Probe") { $visibleTitle = $title.ToString(); break }
+                if ($title.ToString() -eq "BDM XAML Probe") { $visibleTitle = $title.ToString(); break }
               }
               Start-Sleep -Milliseconds 150
             }
             if (-not $visibleTitle) {
-              $probeLogPath = Join-Path $probeOutput "probe-startup.log"
-              $probeLog = if (Test-Path -LiteralPath $probeLogPath) { Get-Content -LiteralPath $probeLogPath -Raw } else { "No managed probe startup log was written." }
-              throw "The independent WinUI probe did not expose its visible XAML window within 20 seconds. Startup log: $probeLog"
+              $probeLog = if (Test-Path -LiteralPath $probeLogPath) { Get-Content -LiteralPath $probeLogPath -Raw } else { "No managed startup log was written." }
+              throw "BDM's minimal XAML window did not become visible within 20 seconds. Startup log: $probeLog"
             }
-            $message = "PASS: independent WinUI XAML probe exposed visible window '$visibleTitle'."
-            Write-Host "::notice title=Baseline WinUI XAML runtime::$message"
+            $message = "PASS: the published BDM app displayed its minimal compiled XAML window '$visibleTitle'."
+            Write-Host "::notice title=BDM minimal XAML probe::$message"
             $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
           }
           catch {
-            $message = "FAIL: independent WinUI XAML probe: $($_.Exception.Message)"
-            Write-Host "::error title=Baseline WinUI XAML runtime::$message"
+            $message = "FAIL: BDM minimal XAML probe: $($_.Exception.Message)"
+            Write-Host "::error title=BDM minimal XAML probe::$message"
             $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
             throw
           }
@@ -202,6 +203,8 @@ jobs:
               if (-not $probe.HasExited) { Stop-Process -Id $probe.Id -Force -ErrorAction SilentlyContinue }
               $probe.Dispose()
             }
+            if ($null -eq $previousProbeMode) { Remove-Item Env:BDM_XAML_PROBE -ErrorAction SilentlyContinue } else { $env:BDM_XAML_PROBE = $previousProbeMode }
+            if ($null -eq $previousProfileRoot) { Remove-Item Env:BDM_PROFILE_ROOT -ErrorAction SilentlyContinue } else { $env:BDM_PROFILE_ROOT = $previousProfileRoot }
           }
 
       - name: Diagnose live WinUI startup in the hosted Windows session
