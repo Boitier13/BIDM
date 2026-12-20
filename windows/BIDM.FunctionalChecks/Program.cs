@@ -942,7 +942,7 @@ internal static class Program
             foreach (var argument in new[]
             {
                 "--no-conf=true", "--enable-rpc=false", "--enable-dht=false", "--enable-peer-exchange=false",
-                "--bt-enable-lpd=false", "--check-integrity=true", "--seed-time=0", "--seed-ratio=0",
+                "--bt-enable-lpd=false", "--check-integrity=true", "--seed-time=5",
                 $"--listen-port={listenPort}", $"--dir={Path.GetFullPath(directory)}", Path.GetFullPath(torrentPath),
             }) startInfo.ArgumentList.Add(argument);
             var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the local BitTorrent seed peer.");
