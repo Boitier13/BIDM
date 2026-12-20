@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [edgePath, extensionPath, nativeHostPath, profilePath, nativeManifestPath] = process.argv.slice(2);
+const [edgePath, extensionPath, nativeHostPath, profilePath, nativeManifestPath, downloadUrl] = process.argv.slice(2);
 assert.equal(process.platform, 'win32', 'The real Edge/native-messaging test runs on Windows.');
-assert.ok(edgePath && extensionPath && nativeHostPath && profilePath && nativeManifestPath, 'Expected Edge, extension, native host, profile and manifest paths.');
+assert.ok(edgePath && extensionPath && nativeHostPath && profilePath && nativeManifestPath && downloadUrl, 'Expected Edge, extension, native host, profile, manifest and download URL.');
 
 const registryKey = 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.boitier.bdm';
 const originalQuery = spawnSync('reg.exe', ['query', registryKey, '/ve'], { encoding: 'utf8' });
@@ -17,7 +17,7 @@ const originalManifest = originalMatch?.[1]?.trim() ?? null;
 let edge;
 let edgeError = '';
 let devToolsPort;
-const extensionUrl = 'https://example.invalid/real-edge-native-message.bin';
+const extensionUrl = downloadUrl;
 const testExtensionKey = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwygUuWbSsqN/dgkQokvCiD/KjTHjt760u5A8+kykRJ0VmQZNK5vde8xLoHXIlMnoxnnPnZ6mbqt9wTvROyYl9Z+XnIpbHD2yLXi67ONKT7WOByHA0YUHQ9/urTka7scfhfN/AViv6Z/zbHlk6cIT+o6kwQlE7ntpy/kNjp57l6ffS/2hXuRm+sanQFnQC9PiBIZMhRvzXRiXET626v5Cp7yYzSqjfBksOaSakXC/yUzninEJZzJ0GRXjJHayy1/vPCwre+GKa+ckt2IKe3K9sLzlmiehJi9w7JNTawcAX0HGccyPHhdhxsRJCf64kUwshlxUguXsdiWgG4vLZQlrPQIDAQAB';
 const testExtensionId = [...createHash('sha256').update(Buffer.from(testExtensionKey, 'base64')).digest().subarray(0, 16)]
   .map(byte => String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15))).join('');
