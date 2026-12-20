@@ -465,8 +465,11 @@ internal static class Program
             var output = await stdoutTask;
             var errorOutput = await stderrTask;
             var desktopDiagnostics = DescribePublishedDesktopProcesses(desktopPath, desktopProcess);
+            var startupLogPath = Path.Combine(profile, "BDM", "logs", "desktop-startup.log");
+            var startupLog = File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "No managed startup log was written.";
             Console.WriteLine($"Live desktop process diagnostic: {desktopDiagnostics}");
-            Assert(node.ExitCode == 0, $"extension-to-native-host launch succeeded: {errorOutput} {output} Desktop process diagnostic: {desktopDiagnostics}");
+            Console.WriteLine($"Live desktop startup log: {startupLog}");
+            Assert(node.ExitCode == 0, $"extension-to-native-host launch succeeded: {errorOutput} {output} Desktop process diagnostic: {desktopDiagnostics} Startup log: {startupLog}");
             using (var result = JsonDocument.Parse(output))
                 Assert(result.RootElement.GetProperty("ok").GetBoolean(), "packaged browser flow was accepted by BDM");
 
@@ -502,7 +505,9 @@ internal static class Program
         {
             try
             {
-                var state = launchedProcess.HasExited ? $"exited, exitCode={launchedProcess.ExitCode}" : "running";
+                var state = launchedProcess.HasExited
+                    ? $"exited, exitCode={launchedProcess.ExitCode} (0x{unchecked((uint)launchedProcess.ExitCode):X8})"
+                    : "running";
                 descriptions.Add($"test-launched pid={launchedProcess.Id}, state={state}");
             }
             catch (InvalidOperationException) { descriptions.Add("test-launched process state unavailable"); }

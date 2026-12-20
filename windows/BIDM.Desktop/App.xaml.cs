@@ -12,11 +12,14 @@ public partial class App : Application
 
     public App()
     {
+        UnhandledException += (_, eventArgs) => WriteStartupDiagnostic($"Unhandled WinUI exception: {eventArgs.Exception}");
+        WriteStartupDiagnostic("App constructor entered.");
         InitializeComponent();
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        WriteStartupDiagnostic("OnLaunched entered.");
         if (_window is not null)
         {
             _window.Activate();
@@ -30,7 +33,22 @@ public partial class App : Application
         }
 
         _window = new MainWindow();
+        WriteStartupDiagnostic("MainWindow constructed; activating.");
         _window.Activate();
+    }
+
+    private static void WriteStartupDiagnostic(string message)
+    {
+        try
+        {
+            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BDM", "logs", "desktop-startup.log");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.AppendAllText(path, $"{DateTimeOffset.UtcNow:O} {message}{Environment.NewLine}");
+        }
+        catch
+        {
+            // Startup diagnostics must never prevent the desktop app from opening.
+        }
     }
 
     private static bool AcquireSingleInstanceLock()
