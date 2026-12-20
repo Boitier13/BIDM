@@ -831,6 +831,8 @@ internal static class Program
             FileName = "powershell.exe",
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
         };
         startInfo.ArgumentList.Add("-NoProfile");
         startInfo.ArgumentList.Add("-ExecutionPolicy");
@@ -850,13 +852,17 @@ internal static class Program
         if (afterRestore) startInfo.ArgumentList.Add("-AfterRestore");
 
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Windows UI Automation for BDM.");
+        var scriptOutputTask = process.StandardOutput.ReadToEndAsync();
+        var scriptErrorTask = process.StandardError.ReadToEndAsync();
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
         while (DateTime.UtcNow < deadline)
         {
             if (process.HasExited)
             {
+                var scriptOutput = await scriptOutputTask;
+                var scriptError = await scriptErrorTask;
                 Assert(process.ExitCode == 0,
-                    $"visible BDM UI flows passed through Windows UI Automation; script exited with code {process.ExitCode}.");
+                    $"visible BDM UI flows passed through Windows UI Automation; script exited with code {process.ExitCode}. stdout: {scriptOutput} stderr: {scriptError}");
                 var completedVisualJourney = expectedScreenshots.All(name =>
                 {
                     var path = Path.Combine(outputDirectory, name);
