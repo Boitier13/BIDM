@@ -201,7 +201,7 @@ internal static class Program
                 var remoteRoot = Path.Combine(root, "sftp-root");
                 Directory.CreateDirectory(remoteRoot);
                 await File.WriteAllBytesAsync(Path.Combine(remoteRoot, "sftp.bin"), expected);
-                sftpServer = await LocalSftpServer.StartAsync(sftpServerPath, remoteRoot, Path.Combine(root, "sftp-ready.json"));
+                sftpServer = await LocalSftpServer.StartAsync(sftpServerPath, remoteRoot, Path.Combine(root, "sftp-ready.json"), Path.Combine(root, "sftp-events.log"));
             }
             else
             {
@@ -293,7 +293,8 @@ internal static class Program
                 {
                     await service.RefreshAsync();
                     sftpItem = service.Items.SingleOrDefault(candidate => candidate.Name == "sftp.bin" && candidate.Source.EndsWith("SFTP", StringComparison.OrdinalIgnoreCase));
-                    if (sftpItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported an SFTP error: {sftpItem.ErrorMessage}");
+                    if (sftpItem?.Status == "Erreur")
+                        throw new InvalidOperationException($"aria2 reported an SFTP error: {sftpItem.ErrorMessage}; server log: {await sftpServer.ReadDiagnosticsAsync()}");
                     if (sftpItem?.Status == "Terminé") break;
                     await Task.Delay(100);
                 }
@@ -735,18 +736,23 @@ internal static class Program
         private readonly Process _process;
         private readonly Task<string> _stdout;
         private readonly Task<string> _stderr;
+        private readonly string _eventFile;
 
-        private LocalSftpServer(Process process, Task<string> stdout, Task<string> stderr, int port)
+        private LocalSftpServer(Process process, Task<string> stdout, Task<string> stderr, int port, string eventFile)
         {
             _process = process;
             _stdout = stdout;
             _stderr = stderr;
+            _eventFile = eventFile;
             Url = $"sftp://bdm-test@127.0.0.1:{port}/sftp.bin";
         }
 
         public string Url { get; }
 
-        public static async Task<LocalSftpServer> StartAsync(string scriptPath, string root, string readyFile)
+        public async Task<string> ReadDiagnosticsAsync() =>
+            File.Exists(_eventFile) ? await File.ReadAllTextAsync(_eventFile) : "no SSH/SFTP connection events were recorded";
+
+        public static async Task<LocalSftpServer> StartAsync(string scriptPath, string root, string readyFile, string eventFile)
         {
             scriptPath = Path.GetFullPath(scriptPath);
             Assert(File.Exists(scriptPath), $"SFTP test server script exists: {scriptPath}");
@@ -763,6 +769,8 @@ internal static class Program
             startInfo.ArgumentList.Add(Path.GetFullPath(root));
             startInfo.ArgumentList.Add("--ready-file");
             startInfo.ArgumentList.Add(Path.GetFullPath(readyFile));
+            startInfo.ArgumentList.Add("--event-file");
+            startInfo.ArgumentList.Add(Path.GetFullPath(eventFile));
             var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the loopback SFTP test server.");
             var stdout = process.StandardOutput.ReadToEndAsync();
             var stderr = process.StandardError.ReadToEndAsync();
@@ -778,7 +786,7 @@ internal static class Program
                         using var ready = JsonDocument.Parse(await File.ReadAllTextAsync(readyFile));
                         var port = ready.RootElement.GetProperty("port").GetInt32();
                         Assert(port is > 0 and <= 65535, $"SFTP test server announced a valid port: {port}");
-                        return new LocalSftpServer(process, stdout, stderr, port);
+                        return new LocalSftpServer(process, stdout, stderr, port, Path.GetFullPath(eventFile));
                     }
                     await Task.Delay(100);
                 }
