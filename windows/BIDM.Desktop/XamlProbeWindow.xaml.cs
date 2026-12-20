@@ -45,6 +45,7 @@ public sealed partial class XamlProbeWindow : Window
 
         foreach (var candidate in candidates)
         {
+            App.WriteStartupDiagnostic($"XAML candidate starting: {candidate.Key}.");
             try
             {
                 _ = XamlReader.Load(candidate.Value);
