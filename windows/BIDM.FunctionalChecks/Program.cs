@@ -701,7 +701,7 @@ internal static class Program
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Windows UI Automation for BDM.");
         var stdoutTask = process.StandardOutput.ReadToEndAsync();
         var stderrTask = process.StandardError.ReadToEndAsync();
-        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(60)); }
+        try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30)); }
         catch (TimeoutException)
         {
             try { process.Kill(entireProcessTree: true); }
@@ -724,7 +724,7 @@ internal static class Program
                     return;
                 }
             }
-            throw new TimeoutException("Visual UI Automation for BDM did not finish within 60 seconds and the complete screenshot set was not produced.");
+            throw new TimeoutException("Visual UI Automation for BDM did not finish within 30 seconds and the complete screenshot set was not produced.");
         }
         var output = await stdoutTask;
         var error = await stderrTask;
