@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace BDM.WinUIProbe;
 
@@ -6,16 +7,13 @@ public sealed partial class MainWindow : Window
 {
     public MainWindow()
     {
-        App.WriteDiagnostic("MainWindow constructor entered; loading XAML.");
-        try
+        Title = "BDM WinUI Runtime Probe";
+        Content = new TextBlock
         {
-            InitializeComponent();
-            App.WriteDiagnostic("MainWindow.xaml loaded successfully.");
-        }
-        catch (Exception exception)
-        {
-            App.WriteDiagnostic($"MainWindow.xaml failed: {exception}");
-            throw;
-        }
+            Text = "Code-built WinUI window is visible",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        App.WriteDiagnostic("Code-built MainWindow content created without loading XAML.");
     }
 }
