@@ -14,7 +14,7 @@
             <SolidColorBrush x:Key="BDMTextBrush" Color="#EDF6FC" />
             <SolidColorBrush x:Key="BDMMutedBrush" Color="#AFC5D7" />
             <CornerRadius x:Key="BDMCardCornerRadius">14</CornerRadius>
-            <FontFamily x:Key="BDMFontFamily">ms-appx:///Assets/Nunito/Nunito-Variable.ttf#Nunito</FontFamily>
+            <FontFamily x:Key="BDMFontFamily">Segoe UI</FontFamily>
 <Style x:Key="SummaryPillStyle" TargetType="Border"><Setter Property="Padding" Value="6,3" /><Setter Property="CornerRadius" Value="7" /><Setter Property="Background" Value="#102C49" /><Setter Property="BorderBrush" Value="#285477" /><Setter Property="BorderThickness" Value="1" /></Style>
             <Style x:Key="SummaryKeyStyle" TargetType="TextBlock"><Setter Property="Width" Value="16" /><Setter Property="Height" Value="16" /><Setter Property="TextAlignment" Value="Center" /><Setter Property="VerticalAlignment" Value="Center" /><Setter Property="FontSize" Value="12" /><Setter Property="FontWeight" Value="Black" /><Setter Property="Foreground" Value="#B5CADD" /></Style>
             <Style x:Key="SummaryTextStyle" TargetType="TextBlock"><Setter Property="FontSize" Value="12" /><Setter Property="FontWeight" Value="ExtraBold" /><Setter Property="Foreground" Value="#B4CBDE" /><Setter Property="VerticalAlignment" Value="Center" /></Style>
