@@ -76,7 +76,7 @@ try {
   }, 30000, 'Edge did not publish its DevTools port.');
   devToolsPort = activePort;
 
-  const worker = await waitFor(async () => {
+  let worker = await waitFor(async () => {
     const targets = await getTargets();
     return targets.find(target => target.type === 'service_worker' && target.url.startsWith('chrome-extension://') && target.url.endsWith('/background.js'));
   }, 30000, 'The unpacked Edge extension service worker did not start.');
@@ -92,6 +92,37 @@ try {
   };
   await writeFile(nativeManifestPath, JSON.stringify(manifest), 'utf8');
   registry('add', registryKey, '/ve', '/t', 'REG_SZ', '/d', path.resolve(nativeManifestPath), '/f');
+
+  // Edge resolves Native Messaging hosts at browser startup; restart after registration so
+  // the extension worker sees the same real host configuration as an installed client.
+  await terminateEdge();
+  await rm(activePortPath, { force: true });
+  edgeError = '';
+  edge = spawn(edgePath, [
+    '--disable-gpu',
+    '--window-position=-32000,-32000',
+    '--window-size=1,1',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    `--user-data-dir=${profilePath}`,
+    '--remote-debugging-port=0',
+    `--disable-extensions-except=${extensionPath}`,
+    `--load-extension=${extensionPath}`,
+    'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  edge.stderr.setEncoding('utf8');
+  edge.stderr.on('data', chunk => { edgeError = (edgeError + chunk).slice(-8000); });
+  devToolsPort = await waitFor(async () => {
+    const text = await readFile(activePortPath, 'utf8').catch(() => '');
+    const port = Number(text.split(/\r?\n/, 1)[0]);
+    return Number.isInteger(port) && port > 0 ? port : null;
+  }, 30000, 'Edge did not republish its DevTools port after the Native Messaging host was registered.');
+  worker = await waitFor(async () => {
+    const targets = await getTargets();
+    return targets.find(target => target.type === 'service_worker' && target.url.startsWith('chrome-extension://') && target.url.endsWith('/background.js'));
+  }, 30000, 'The Edge extension service worker did not restart after Native Messaging host registration.');
+  assert.equal(new URL(worker.url).hostname, extensionId, 'Edge kept the same extension ID after the restart.');
 
   const versionResponse = await fetch(`http://127.0.0.1:${devToolsPort}/json/version`);
   if (!versionResponse.ok) throw new Error(`DevTools version endpoint returned HTTP ${versionResponse.status}.`);
