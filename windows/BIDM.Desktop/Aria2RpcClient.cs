@@ -30,7 +30,7 @@ public sealed class Aria2RpcClient : IDisposable
     {
         "dir", "out", "max-download-limit", "max-connection-per-server", "split",
         "continue", "check-integrity", "auto-file-renaming", "allow-overwrite",
-        "seed-time", "seed-ratio", "pause",
+        "seed-time", "seed-ratio", "bt-max-peers", "select-file", "pause",
     };
     private static readonly HashSet<string> AllowedGlobalOptions = new(StringComparer.Ordinal)
     {

@@ -34,7 +34,7 @@ public sealed record DownloadOptions
     private static string? ParseSelectedTorrentFiles(string? value)
     {
         if (string.IsNullOrWhiteSpace(value)) return null;
-        if (value.Length > 65_536) throw new ArgumentException("La sélection des fichiers torrent dépasse la taille autorisée.", nameof(SelectedTorrentFiles));
+        if (value.Length > 4_096) throw new ArgumentException("La sélection des fichiers torrent dépasse la taille autorisée.", nameof(SelectedTorrentFiles));
         var indices = new SortedSet<int>();
         foreach (var part in value.Split(','))
         {
