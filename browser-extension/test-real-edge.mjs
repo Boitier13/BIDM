@@ -47,17 +47,35 @@ async function getTargets() {
   return response.json();
 }
 
+async function readExtensionSettings() {
+  const preferencesPath = path.join(profilePath, 'Default', 'Preferences');
+  try {
+    const preferences = JSON.parse(await readFile(preferencesPath, 'utf8'));
+    return Object.entries(preferences.extensions?.settings ?? {}).map(([id, settings]) => ({
+      id,
+      state: settings.state,
+      path: settings.path,
+      manifest: settings.manifest ? { name: settings.manifest.name, version: settings.manifest.version, background: settings.manifest.background } : undefined,
+    }));
+  } catch (error) {
+    return `Preferences unavailable: ${error.message}`;
+  }
+}
+
 async function waitForWorker(message, extensionId = null) {
   try {
     return await waitFor(async () => {
       const targets = await getTargets();
-      return targets.find(target => target.type === 'service_worker' &&
+      const workers = targets.filter(target => target.type === 'service_worker' &&
         target.url.endsWith('/background.js') &&
         (!extensionId || new URL(target.url).hostname === extensionId));
+      if (workers.length > 1) throw new Error(`Multiple matching extension workers were found: ${workers.map(worker => worker.url).join(', ')}`);
+      return workers[0];
     }, 30000, message);
   } catch (error) {
     const targets = await getTargets().catch(targetError => [{ error: targetError.message }]);
-    throw new Error(`${error.message} Target snapshot: ${JSON.stringify(targets.map(({ type, url, title }) => ({ type, url, title })))}. Expected extension ID: ${extensionId ?? 'not yet resolved'}.`);
+    const settings = await readExtensionSettings();
+    throw new Error(`${error.message} Target snapshot: ${JSON.stringify(targets.map(({ type, url, title }) => ({ type, url, title })))}. Extension settings: ${JSON.stringify(settings)}. Expected extension ID: ${extensionId ?? 'not yet resolved'}. ${edgeError ? `Browser stderr: ${edgeError}` : ''}`);
   }
 }
 
@@ -82,6 +100,7 @@ try {
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
+    '--enable-logging=stderr',
     `--user-data-dir=${profilePath}`,
     '--remote-debugging-port=0',
     `--disable-extensions-except=${runtimeExtensionPath}`,
@@ -125,6 +144,7 @@ try {
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
+    '--enable-logging=stderr',
     `--user-data-dir=${profilePath}`,
     '--remote-debugging-port=0',
     `--disable-extensions-except=${runtimeExtensionPath}`,
