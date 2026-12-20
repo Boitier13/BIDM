@@ -111,6 +111,15 @@ internal static class Program
         Assert(options["max-connection-per-server"] == "16", "connection count is clamped");
         Assert(options["max-download-limit"] == "250000", "per-download speed limit is converted");
         Assert(options["continue"] == "false", "resume preference is converted");
+
+        var torrentOptions = new DownloadOptions
+        {
+            BitTorrentMaxPeers = 1_200,
+            BitTorrentSeedRatio = 2.5,
+        }.ToAria2Options();
+        Assert(torrentOptions["bt-max-peers"] == "1000", "BitTorrent peer limit is safely clamped");
+        Assert(torrentOptions["seed-ratio"] == "2.5", "BitTorrent seed ratio uses invariant aria2 formatting");
+        Assert(!new DownloadOptions { BitTorrentSeedRatio = double.NaN }.ToAria2Options().ContainsKey("seed-ratio"), "invalid BitTorrent ratios are omitted");
     }
 
     private static async Task TestSettingsRoundTripAsync()

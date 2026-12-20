@@ -756,6 +756,16 @@ public sealed partial class MainWindow : Window
         var torrentSpeedLimit = CreateSpeedLimitCombo();
         var torrentConnections = CreateConnectionsCombo();
         var torrentContinue = new CheckBox { Content = "Reprendre après une interruption", IsChecked = true };
+        var torrentAdvancedToggle = new CheckBox { Content = "Options BitTorrent avancées" };
+        var torrentPeerLimit = CreateBitTorrentPeerLimitCombo();
+        var torrentSeedRatio = CreateBitTorrentSeedRatioCombo();
+        var torrentAdvancedPanel = new StackPanel { Spacing = 7, Visibility = Visibility.Collapsed };
+        torrentAdvancedPanel.Children.Add(new TextBlock { Text = "Nombre maximal de pairs", FontSize = 12 });
+        torrentAdvancedPanel.Children.Add(torrentPeerLimit);
+        torrentAdvancedPanel.Children.Add(new TextBlock { Text = "Arrêter le partage après ce ratio", FontSize = 12 });
+        torrentAdvancedPanel.Children.Add(torrentSeedRatio);
+        torrentAdvancedToggle.Checked += (_, _) => torrentAdvancedPanel.Visibility = Visibility.Visible;
+        torrentAdvancedToggle.Unchecked += (_, _) => torrentAdvancedPanel.Visibility = Visibility.Collapsed;
         var torrentContent = new StackPanel { Spacing = 9 };
         torrentContent.Children.Add(new TextBlock { Text = "Collez un magnet ou une URL Metalink, ou choisissez un fichier local.", FontSize = 14, TextWrapping = TextWrapping.Wrap });
         torrentContent.Children.Add(magnetInput);
@@ -766,6 +776,8 @@ public sealed partial class MainWindow : Window
         torrentContent.Children.Add(new TextBlock { Text = "Connexions au serveur", FontSize = 12 });
         torrentContent.Children.Add(torrentConnections);
         torrentContent.Children.Add(torrentContinue);
+        torrentContent.Children.Add(torrentAdvancedToggle);
+        torrentContent.Children.Add(torrentAdvancedPanel);
         var dialog = new ContentDialog
         {
             Title = "Ajouter un torrent ou un Metalink",
@@ -777,7 +789,11 @@ public sealed partial class MainWindow : Window
             XamlRoot = Content.XamlRoot,
         };
         var result = await dialog.ShowAsync();
-        var torrentOptions = ReadDownloadOptions(torrentSpeedLimit, torrentConnections, torrentContinue);
+        var torrentOptions = ReadDownloadOptions(torrentSpeedLimit, torrentConnections, torrentContinue) with
+        {
+            BitTorrentMaxPeers = torrentAdvancedToggle.IsChecked == true ? ReadSelectedInt(torrentPeerLimit) : null,
+            BitTorrentSeedRatio = torrentAdvancedToggle.IsChecked == true ? ReadSelectedDouble(torrentSeedRatio) : null,
+        };
         if (result == ContentDialogResult.Secondary)
         {
             var file = await PickTorrentOrMetalinkAsync();
@@ -837,6 +853,31 @@ public sealed partial class MainWindow : Window
             combo.Items.Add(new ComboBoxItem { Content = count == 1 ? "1 connexion" : $"{count} connexions", Tag = count });
         return combo;
     }
+
+    private static ComboBox CreateBitTorrentPeerLimitCombo()
+    {
+        var combo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        combo.Items.Add(new ComboBoxItem { Content = "Par défaut aria2", Tag = 0 });
+        foreach (var count in new[] { 20, 50, 100, 200 })
+            combo.Items.Add(new ComboBoxItem { Content = count.ToString(), Tag = count });
+        return combo;
+    }
+
+    private static ComboBox CreateBitTorrentSeedRatioCombo()
+    {
+        var combo = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch, SelectedIndex = 0 };
+        combo.Items.Add(new ComboBoxItem { Content = "Par défaut aria2", Tag = 0d });
+        combo.Items.Add(new ComboBoxItem { Content = "1:1", Tag = 1d });
+        combo.Items.Add(new ComboBoxItem { Content = "2:1", Tag = 2d });
+        combo.Items.Add(new ComboBoxItem { Content = "5:1", Tag = 5d });
+        return combo;
+    }
+
+    private static int? ReadSelectedInt(ComboBox combo) =>
+        (combo.SelectedItem as ComboBoxItem)?.Tag is int value && value > 0 ? value : null;
+
+    private static double? ReadSelectedDouble(ComboBox combo) =>
+        (combo.SelectedItem as ComboBoxItem)?.Tag is double value && value > 0 ? value : null;
 
     private static DownloadOptions ReadDownloadOptions(ComboBox speedLimit, ComboBox connections, CheckBox continueOnInterruption)
     {
@@ -974,6 +1015,8 @@ public sealed partial class MainWindow : Window
         var limitBytes = item.Limited && item.Options.MaxDownloadBytesPerSecond == 0 ? 1_000_000 : item.Options.MaxDownloadBytesPerSecond;
         var speed = limitBytes == 0 ? "Sans limite par tâche" : $"{limitBytes / 1_000_000d:0.#} Mo/s";
         var details = $"État : {item.Status}\nTaille : {item.SizeText}\nSource : {item.Source}\nDébit actuel : {item.Speed}\nTemps restant : {item.Eta}\nLimite par tâche : {speed}\nConnexions au serveur : {item.Options.MaxConnectionsPerServer}\nReprise après interruption : {(item.Options.ContinueOnInterruption ? "Oui" : "Non")}";
+        if (item.Options.BitTorrentMaxPeers is { } maxPeers) details += $"\nMaximum de pairs BitTorrent : {maxPeers}";
+        if (item.Options.BitTorrentSeedRatio is { } seedRatio) details += $"\nRatio d’arrêt du partage : {seedRatio:0.##}:1";
         if (!string.IsNullOrWhiteSpace(item.ErrorMessage)) details += $"\n{item.ErrorMessage}";
         await ShowMessageAsync(item.Name, details);
     }
