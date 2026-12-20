@@ -12,8 +12,14 @@ function Invoke-DotNet([string[]]$Arguments) {
     $exitCode = $LASTEXITCODE
     foreach ($line in $output) { Write-Output $line }
     if ($exitCode -ne 0) {
-        $diagnostics = @($output | Where-Object { $_.ToString() -match '(?i)(error|failed|NU\d{4})' })
-        if ($diagnostics.Count -eq 0) { $diagnostics = @($output | Select-Object -Last 25) }
+        if ($output -match 'MSB3073') {
+            # XAML compilation can fail inside a child process; preserve its surrounding console output.
+            $diagnostics = @($output | Select-Object -Last 40)
+        }
+        else {
+            $diagnostics = @($output | Where-Object { $_.ToString() -match '(?i)(error|failed|NU\d{4})' })
+            if ($diagnostics.Count -eq 0) { $diagnostics = @($output | Select-Object -Last 25) }
+        } }
         foreach ($line in $diagnostics) {
             $message = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
             Write-Output "::error title=dotnet failed::$message"
