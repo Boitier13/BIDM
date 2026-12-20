@@ -166,7 +166,7 @@ try {
   try {
     await waitFor(async () => {
       const state = await sessionCommand('Runtime.evaluate', {
-        expression: 'JSON.stringify({location:globalThis.location?.href, chrome:typeof globalThis.chrome, runtime:typeof globalThis.chrome?.runtime, connectNative:typeof globalThis.chrome?.runtime?.connectNative})',
+        expression: 'JSON.stringify({location:globalThis.location?.href, chrome:typeof globalThis.chrome, runtime:typeof globalThis.chrome?.runtime, connectNative:typeof globalThis.chrome?.runtime?.connectNative, permissions:globalThis.chrome?.runtime?.getManifest?.().permissions, runtimeKeys:Object.keys(globalThis.chrome?.runtime||{}), browserConnectNative:typeof globalThis.browser?.runtime?.connectNative})',
         returnByValue: true,
       });
       extensionRuntimeState = state.result?.value ?? JSON.stringify(state.exceptionDetails ?? state);
