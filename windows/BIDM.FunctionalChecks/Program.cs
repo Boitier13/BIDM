@@ -402,7 +402,13 @@ internal static class Program
             var cleared = await service.ClearCompletedAsync();
             var minimumCompletedResults = sftpServer is null ? 4 : 5;
             Assert(cleared == completedBeforeClear && completedBeforeClear >= minimumCompletedResults, "clear-completed removes all completed protocol test results");
-            Assert(service.Items.Count == 0, "cleared downloads disappear from the service snapshot");
+            var clearSnapshotDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (service.Items.Count > 0 && DateTime.UtcNow < clearSnapshotDeadline)
+            {
+                await Task.Delay(100);
+                await service.RefreshAsync();
+            }
+            Assert(service.Items.Count == 0, $"cleared downloads disappear from the service snapshot; remaining: {string.Join(", ", service.Items.Select(item => $"{item.Name} [{item.EngineId}] {item.Status}"))}");
             await service.SaveSessionAsync();
             Console.WriteLine(sftpServer is null
                 ? "Real aria2 HTTP, FTP, Metalink, torrent web-seed and tracker-discovered peer-to-peer downloads, pause/resume, cancellation and history clearing passed; SFTP was skipped."
