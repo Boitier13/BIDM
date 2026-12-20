@@ -193,7 +193,11 @@ jobs:
             "--test-live-desktop"
           )
           $diagnosticOutput = @(& dotnet @arguments 2>&1)
-          foreach ($line in $diagnosticOutput) {
+          foreach ($line in $diagnosticOutput) { Write-Host $line }
+          $importantDiagnostics = $diagnosticOutput | Where-Object {
+            $_.ToString() -match "Functional check failed|aria2 initialization failed|Live desktop startup log|Browser/native-host harness exited|browser-submitted file|Live WinUI main window"
+          } | Select-Object -Last 12
+          foreach ($line in $importantDiagnostics) {
             $safe = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
             Write-Host "::notice title=Live WinUI diagnostic::$safe"
           }
