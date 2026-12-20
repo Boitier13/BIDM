@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.IO.Pipes;
+using System.Security.Cryptography;
 using System.Diagnostics;
 using BDM.Desktop;
 
@@ -180,6 +181,7 @@ internal static class Program
         var expected = new byte[2 * 1024 * 1024];
         new Random(1729).NextBytes(expected);
         await using var httpServer = new LocalFileServer(expected, TimeSpan.FromMilliseconds(8));
+        await using var ftpServer = new LocalFtpServer(expected);
         var service = new Aria2DownloadService(settings => new Aria2ProcessOptions
         {
             ExecutablePath = aria2Path,
@@ -232,6 +234,56 @@ internal static class Program
             Assert(File.Exists(item.TargetPath), "downloaded file exists at aria2's reported path");
             Assert((await File.ReadAllBytesAsync(item.TargetPath)).SequenceEqual(expected), "downloaded bytes match the local HTTP source");
 
+            var metalinkHash = Convert.ToHexString(SHA256.HashData(expected)).ToLowerInvariant();
+            var metalink = $"""<?xml version="1.0" encoding="UTF-8"?><metalink xmlns="urn:ietf:params:xml:ns:metalink"><file name="metalink.bin"><size>{expected.Length}</size><hash type="sha-256">{metalinkHash}</hash><url>{System.Security.SecurityElement.Escape(httpServer.Url)}</url></file></metalink>""";
+            var metalinkGids = await service.AddMetalinkAsync(Encoding.UTF8.GetBytes(metalink), "local-check.meta4", downloadDirectory, new DownloadOptions(), startPaused: false);
+            Assert(metalinkGids.Count == 1, "aria2 parses the one-file Metalink document");
+            deadline = DateTime.UtcNow + TimeSpan.FromSeconds(40);
+            DownloadItem? metalinkItem = null;
+            while (DateTime.UtcNow < deadline)
+            {
+                await service.RefreshAsync();
+                metalinkItem = service.Items.SingleOrDefault(candidate => candidate.EngineId == metalinkGids[0]);
+                if (metalinkItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a Metalink error: {metalinkItem.ErrorMessage}");
+                if (metalinkItem?.Status == "Terminé") break;
+                await Task.Delay(100);
+            }
+            Assert(metalinkItem?.Status == "Terminé", "real aria2 Metalink task reaches the completed state");
+            var metalinkPath = Path.Combine(downloadDirectory, "metalink.bin");
+            Assert(File.Exists(metalinkPath), "Metalink download exists at the descriptor's named path");
+            Assert((await File.ReadAllBytesAsync(metalinkPath)).SequenceEqual(expected), "Metalink HTTP source bytes match the expected digest and payload");
+
+            var ftpDirectory = Path.Combine(downloadDirectory, "ftp");
+            await service.AddUriAsync(ftpServer.Url, ftpDirectory, new DownloadOptions(), startPaused: false);
+            deadline = DateTime.UtcNow + TimeSpan.FromSeconds(40);
+            DownloadItem? ftpItem = null;
+            while (DateTime.UtcNow < deadline)
+            {
+                await service.RefreshAsync();
+                ftpItem = service.Items.SingleOrDefault(candidate => candidate.Name == "sample.bin" && candidate.TargetPath.StartsWith(ftpDirectory, StringComparison.OrdinalIgnoreCase));
+                if (ftpItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported an FTP error: {ftpItem.ErrorMessage}");
+                if (ftpItem?.Status == "Terminé") break;
+                await Task.Delay(100);
+            }
+            Assert(ftpItem?.Status == "Terminé", "real aria2 FTP transfer reaches the completed state");
+            Assert((await File.ReadAllBytesAsync(ftpItem!.TargetPath)).SequenceEqual(expected), "FTP transfer bytes match the local FTP server payload");
+
+            var torrentDirectory = Path.Combine(downloadDirectory, "torrent");
+            var torrent = BuildSingleFileWebSeedTorrent(expected, new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/");
+            await service.AddTorrentAsync(torrent, "local-webseed.torrent", torrentDirectory, new DownloadOptions(), startPaused: false);
+            deadline = DateTime.UtcNow + TimeSpan.FromSeconds(40);
+            DownloadItem? torrentItem = null;
+            while (DateTime.UtcNow < deadline)
+            {
+                await service.RefreshAsync();
+                torrentItem = service.Items.SingleOrDefault(candidate => candidate.Source == "Fichier local · BitTorrent");
+                if (torrentItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a BitTorrent/web-seed error: {torrentItem.ErrorMessage}");
+                if (torrentItem?.Status == "Terminé") break;
+                await Task.Delay(100);
+            }
+            Assert(torrentItem?.Status == "Terminé", "real aria2 .torrent web-seed task reaches the completed state");
+            Assert((await File.ReadAllBytesAsync(torrentItem!.TargetPath)).SequenceEqual(expected), "BitTorrent metainfo integrity and web-seed payload are verified");
+
             var cancelUri = new Uri(new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/cancel.bin");
             await service.AddUriAsync(cancelUri.AbsoluteUri, downloadDirectory, new DownloadOptions(), startPaused: true);
             await service.RefreshAsync();
@@ -242,10 +294,10 @@ internal static class Program
             Assert(service.Items.All(candidate => candidate.EngineId != cancelled.EngineId), "removing a paused transfer removes it from the live queue");
 
             var cleared = await service.ClearCompletedAsync();
-            Assert(cleared == 1, "clear-completed removes the completed aria2 result");
+            Assert(cleared == 4, "clear-completed removes the completed HTTP, Metalink, FTP and BitTorrent aria2 results");
             Assert(service.Items.Count == 0, "cleared downloads disappear from the service snapshot");
             await service.SaveSessionAsync();
-            Console.WriteLine("Real aria2 HTTP download, pause/resume, cancellation and history clearing passed.");
+            Console.WriteLine("Real aria2 HTTP, FTP, Metalink and torrent web-seed downloads, pause/resume, cancellation and history clearing passed.");
         }
         finally
         {
@@ -559,6 +611,21 @@ internal static class Program
         await stream.FlushAsync(cancellationToken);
     }
 
+    private static byte[] BuildSingleFileWebSeedTorrent(byte[] content, string webSeedUri)
+    {
+        using var torrent = new MemoryStream();
+        void WriteAscii(string value) => torrent.Write(Encoding.ASCII.GetBytes(value));
+
+        var seedBytes = Encoding.UTF8.GetBytes(webSeedUri);
+        WriteAscii($"d4:infod6:lengthi{content.Length}e4:name11:torrent.bin12:piece lengthi{content.Length}e6:pieces20:");
+        torrent.Write(SHA1.HashData(content));
+        WriteAscii("e8:url-listl");
+        WriteAscii($"{seedBytes.Length}:");
+        torrent.Write(seedBytes);
+        WriteAscii("ee");
+        return torrent.ToArray();
+    }
+
     private static async Task AssertThrowsAsync<T>(Func<Task> action, string message) where T : Exception
     {
         try { await action(); }
@@ -569,6 +636,132 @@ internal static class Program
     private static void Assert(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private sealed class LocalFtpServer : IAsyncDisposable
+    {
+        private readonly byte[] _content;
+        private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+        private readonly CancellationTokenSource _stop = new();
+        private readonly Task _serverTask;
+
+        public LocalFtpServer(byte[] content)
+        {
+            _content = content;
+            _listener.Start();
+            var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            Url = $"ftp://127.0.0.1:{port}/sample.bin";
+            _serverTask = Task.Run(AcceptClientsAsync);
+        }
+
+        public string Url { get; }
+
+        private async Task AcceptClientsAsync()
+        {
+            while (!_stop.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_stop.Token); }
+                catch (OperationCanceledException) { break; }
+                catch (ObjectDisposedException) { break; }
+                _ = HandleClientAsync(client, _stop.Token);
+            }
+        }
+
+        private async Task HandleClientAsync(TcpClient client, CancellationToken cancellationToken)
+        {
+            using (client)
+            using (var reader = new StreamReader(client.GetStream(), Encoding.ASCII, leaveOpen: true))
+            using (var writer = new StreamWriter(client.GetStream(), Encoding.ASCII, leaveOpen: true) { NewLine = "\r\n", AutoFlush = true })
+            {
+                TcpListener? passive = null;
+                var restartOffset = 0;
+                try
+                {
+                    await writer.WriteLineAsync("220 BDM functional-check FTP server");
+                    while (!cancellationToken.IsCancellationRequested)
+                    {
+                        var line = await reader.ReadLineAsync(cancellationToken);
+                        if (line is null) break;
+                        var split = line.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                        var command = split[0].ToUpperInvariant();
+                        switch (command)
+                        {
+                            case "USER": await writer.WriteLineAsync("331 Password required"); break;
+                            case "PASS": await writer.WriteLineAsync("230 Login successful"); break;
+                            case "SYST": await writer.WriteLineAsync("215 UNIX Type: L8"); break;
+                            case "FEAT":
+                                await writer.WriteLineAsync("211-Features");
+                                await writer.WriteLineAsync(" SIZE");
+                                await writer.WriteLineAsync(" MDTM");
+                                await writer.WriteLineAsync("211 End");
+                                break;
+                            case "OPTS": await writer.WriteLineAsync("200 UTF8 enabled"); break;
+                            case "TYPE": await writer.WriteLineAsync("200 Type set"); break;
+                            case "PWD": await writer.WriteLineAsync("257 \"/\" is current directory"); break;
+                            case "CWD": await writer.WriteLineAsync("250 Directory changed"); break;
+                            case "NOOP": await writer.WriteLineAsync("200 OK"); break;
+                            case "SIZE": await writer.WriteLineAsync($"213 {_content.Length}"); break;
+                            case "MDTM": await writer.WriteLineAsync("213 20261219000000"); break;
+                            case "REST":
+                            {
+                                if (split.Length > 1 && int.TryParse(split[1], out var offset)) restartOffset = Math.Clamp(offset, 0, _content.Length);
+                                await writer.WriteLineAsync("350 Restart position accepted");
+                                break;
+                            }
+                            case "EPSV":
+                            case "PASV":
+                            {
+                                passive?.Stop();
+                                passive = new TcpListener(IPAddress.Loopback, 0);
+                                passive.Start();
+                                var dataPort = ((IPEndPoint)passive.LocalEndpoint).Port;
+                                if (command == "EPSV")
+                                    await writer.WriteLineAsync($"229 Entering Extended Passive Mode (|||{dataPort}|)");
+                                else
+                                    await writer.WriteLineAsync($"227 Entering Passive Mode (127,0,0,1,{dataPort / 256},{dataPort % 256})");
+                                break;
+                            }
+                            case "RETR":
+                            {
+                                if (passive is null)
+                                {
+                                    await writer.WriteLineAsync("425 Use EPSV or PASV first");
+                                    break;
+                                }
+                                await writer.WriteLineAsync("150 Opening data connection");
+                                using (var dataClient = await passive.AcceptTcpClientAsync(cancellationToken))
+                                {
+                                    var data = dataClient.GetStream();
+                                    await data.WriteAsync(_content.AsMemory(restartOffset), cancellationToken);
+                                    await data.FlushAsync(cancellationToken);
+                                }
+                                passive.Stop();
+                                passive = null;
+                                restartOffset = 0;
+                                await writer.WriteLineAsync("226 Transfer complete");
+                                break;
+                            }
+                            case "QUIT": await writer.WriteLineAsync("221 Goodbye"); return;
+                            default: await writer.WriteLineAsync("200 OK"); break;
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+                catch (IOException) { }
+                catch (ObjectDisposedException) { }
+                finally { passive?.Stop(); }
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _stop.Cancel();
+            _listener.Stop();
+            try { await _serverTask.WaitAsync(TimeSpan.FromSeconds(3)); }
+            catch (TimeoutException) { throw new InvalidOperationException("Local FTP server did not stop promptly."); }
+            _stop.Dispose();
+        }
     }
 
     private sealed class LocalFileServer : IAsyncDisposable

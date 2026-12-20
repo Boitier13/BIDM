@@ -2,7 +2,7 @@
 
 Projet WinUI 3/XAML ciblant Windows 10/11. `MainWindow` consomme `IDownloadService`; `Aria2DownloadService` est l’implémentation par défaut et pilote aria2 via son processus supervisé et son RPC loopback authentifié. Le moteur expose les transferts HTTP(S), FTP/SFTP, magnet, torrent et Metalink, ainsi que pause/reprise, réordonnancement, suppression, limites de débit et simultanéité. `DemoDownloadService` reste disponible pour les tests visuels injectés, mais n’est plus le service par défaut.
 
-Le workflow Windows compile et publie BDM, l’hôte Native Messaging, les extensions Chrome/Edge/Firefox et un runtime aria2 épinglé par version et SHA-256. Il vérifie les capacités annoncées par aria2 (HTTPS, BitTorrent, Metalink et SFTP), exécute un transfert HTTP aria2 réel avec son cycle de vie, puis contrôle le paquet : le worker Edge produit une trame Native Messaging, l’hôte Windows la relaie au named pipe BDM et le test vérifie l’acquittement. Le worker utilise une API d’extension simulée et le named pipe reçoit une réponse de test : l’application WinUI n’est pas démarrée par ce contrôle, et aucun navigateur réel n’est lancé. **Le démarrage interactif de WinUI, le chargement dans Edge/Chrome et les transferts effectifs FTP, SFTP, BitTorrent et Metalink restent à valider.**
+Le workflow Windows compile et publie BDM, l’hôte Native Messaging, les extensions Chrome/Edge/Firefox et un runtime aria2 épinglé par version et SHA-256. Il vérifie les capacités annoncées par aria2 (HTTPS, BitTorrent, Metalink et SFTP), exécute des transferts aria2 réels HTTP, FTP, Metalink et un torrent mono-fichier avec web seed HTTP, en vérifiant les octets/digest, puis contrôle le paquet : le worker Edge produit une trame Native Messaging, l’hôte Windows la relaie au named pipe BDM et le test vérifie l’acquittement. Le worker utilise une API d’extension simulée et le named pipe reçoit une réponse de test : l’application WinUI n’est pas démarrée par ce contrôle, et aucun navigateur réel n’est lancé. **Le démarrage interactif de WinUI, le chargement dans Edge/Chrome et les transferts SFTP et BitTorrent pair-à-pair (au-delà du web seed HTTP) restent à valider.**
 
 Le workflow publie aussi l’archive non installable `BDM-win-x64-unpackaged` comme artefact de CI. Il ne s’agit pas d’un installateur signé. Le runtime aria2 n’est pas inclus au dépôt : `package-bdm.ps1` exige un dossier `-Aria2RuntimeDirectory` contenant `aria2c.exe` et ses DLL; sans moteur dans `app\aria2`, BDM affiche le moteur indisponible et refuse les demandes navigateur.
 
@@ -23,7 +23,7 @@ Avec le SDK .NET 8 et une machine Windows 10/11 x64 :
 .\windows\verify-bidm.ps1 -Configuration Release
 ```
 
-Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités du runtime aria2, crée le paquet, puis lance les contrôles fonctionnels. Le contrôle aria2 réel utilise le `aria2c.exe` copié dans le paquet pour télécharger un fichier depuis un serveur HTTP local; il vérifie progression, pause/reprise, suppression d’un transfert en pause et effacement de l’historique. Un autre contrôle exerce le worker Edge et l’hôte Native Messaging jusqu’au named pipe BDM, avec un répondant de test. L’API navigateur y est simulée : aucun navigateur Edge/Chrome n’est lancé et ce contrôle ne démarre pas la fenêtre WinUI.
+Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités du runtime aria2, crée le paquet, puis lance les contrôles fonctionnels. Les contrôles aria2 réels utilisent le `aria2c.exe` copié dans le paquet pour les transferts HTTP et FTP locaux, un Metalink avec digest SHA-256, et un `.torrent` d’un seul fichier distribué par web seed HTTP. Ils vérifient aussi pause/reprise HTTP, suppression d’un transfert en pause et effacement de l’historique. Un autre contrôle exerce le worker Edge et l’hôte Native Messaging jusqu’au named pipe BDM, avec un répondant de test. L’API navigateur y est simulée : aucun navigateur Edge/Chrome n’est lancé et ce contrôle ne démarre pas la fenêtre WinUI.
 
 Pour lancer seulement les contrôles cœur et aria2 avec un runtime local :
 
@@ -65,5 +65,5 @@ Exemple de publication après avoir fourni un build aria2 x64 vérifié :
 
 1. Charger et tester l’extension dans un vrai Edge/Chrome, avec les permissions Native Messaging et les identifiants définitifs.
 2. Vérifier visuellement les parcours WinUI et l’arrêt/rechargement de session.
-3. Tester des transferts FTP, SFTP, BitTorrent et Metalink avec des serveurs ou pairs contrôlés.
+3. Tester SFTP et le BitTorrent pair-à-pair avec un serveur SSH et des pairs contrôlés (les tests web seed ne valident pas le trafic pair-à-pair).
 4. Compléter l’extension Firefox signée et créer/tester un installateur Windows signé.
