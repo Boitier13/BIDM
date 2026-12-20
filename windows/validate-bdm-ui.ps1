@@ -45,6 +45,20 @@ function Find-ByName([string]$name) {
     return [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+function Find-ByPartialName([string]$fragment) {
+    foreach ($root in @($window, [System.Windows.Automation.AutomationElement]::RootElement)) {
+        $elements = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.Condition]::TrueCondition)
+        foreach ($element in $elements) {
+            try {
+                if ($element.Current.Name.Contains($fragment, [StringComparison]::OrdinalIgnoreCase)) { return $element }
+            }
+            catch { }
+        }
+    }
+    return $null
+}
+
 function Click-ByName([string]$name) {
     $element = Wait-For { Find-ByName $name } "BDM UI is missing a visible control named '$name'."
     $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
@@ -173,7 +187,21 @@ Save-WindowScreenshot '06-settings.png'
 
 # Exercise the real local-torrent import flow and inspect the multi-file selection dialog.
 Click-Element 'Bdm.Torrent'
-$chooseTorrent = Wait-For { Find-ByName 'Choisir un fichier…' } 'The torrent dialog did not expose its local-file picker action.'
+$chooseTorrent = $null
+try { $chooseTorrent = Wait-For { Find-ByPartialName 'Choisir un fichier' } 'The torrent dialog did not expose its local-file picker action.' 5 }
+catch {
+    $buttons = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button))
+    foreach ($button in $buttons) {
+        if (-not [string]::IsNullOrWhiteSpace($button.Current.Name)) {
+            Write-Output "UIA button: name='$($button.Current.Name)' id='$($button.Current.AutomationId)' offscreen=$($button.Current.IsOffscreen)"
+        }
+    }
+    throw
+}
 $chooseTorrent.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 $desktopRoot = [System.Windows.Automation.AutomationElement]::RootElement
 $fileNameCondition = [System.Windows.Automation.PropertyCondition]::new(
