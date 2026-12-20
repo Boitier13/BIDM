@@ -147,3 +147,4 @@ if ($folder.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 }
 Save-WindowScreenshot '06-settings.png'
 Write-Output "PASS: visible BDM home, active filter, pause/resume, search, queue and settings flows; download folder is '$DownloadFolder'."
+exit 0
