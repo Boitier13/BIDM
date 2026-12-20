@@ -1,4 +1,5 @@
 $ErrorActionPreference = "Continue"
+$PSNativeCommandUseErrorActionPreference = $false
 
 Write-Output "::error title=WinUI diagnostics::diagnostic step started"
 $objDirectory = Join-Path $PSScriptRoot "BIDM.Desktop\obj"
