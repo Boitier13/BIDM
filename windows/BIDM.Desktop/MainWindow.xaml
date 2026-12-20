@@ -115,31 +115,7 @@
                         <Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0,0,0,7" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="VerticalContentAlignment" Value="Center" /><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
                     </Style>
                 </ListView.ItemContainerStyle>
-                <ListView.ItemTemplate>
-<DataTemplate>
-                        <Border CornerRadius="13" Background="#FF0D3155" BorderBrush="#1D5C89" BorderThickness="1" Padding="10,7">
-                            <Grid MinHeight="44">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="2.3*" /><ColumnDefinition Width="0.65*" /><ColumnDefinition Width="1.25*" /><ColumnDefinition Width="0.7*" /><ColumnDefinition Width="0.75*" /><ColumnDefinition Width="0.7*" /><ColumnDefinition Width="190" /></Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                                    <Border Width="27" Height="28" CornerRadius="8" Background="#FF173B5A"><FontIcon Glyph="{Binding Glyph}" FontSize="17" Foreground="#A9DDF5" VerticalAlignment="Center" HorizontalAlignment="Center" /></Border>
-                                    <StackPanel VerticalAlignment="Center" Spacing="1"><TextBlock Text="{Binding Name}" FontSize="13" FontWeight="ExtraBold" Foreground="#F1F7FC" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding Source}" FontSize="13" FontWeight="SemiBold" Foreground="#ABC2D5" TextTrimming="CharacterEllipsis" /></StackPanel>
-                                </StackPanel>
-                                <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="12" FontWeight="ExtraBold" Foreground="#E2EEF7" VerticalAlignment="Center" />
-                                <Grid Grid.Column="2" VerticalAlignment="Center" Margin="0,0,9,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="30" /></Grid.ColumnDefinitions><ProgressBar Value="{Binding Progress}" Maximum="100" Height="5" VerticalAlignment="Center" Foreground="#12A9F0" Background="#17334E" /><TextBlock Grid.Column="1" Text="{Binding ProgressText}" FontSize="13" FontWeight="ExtraBold" Foreground="#AFC5D6" HorizontalAlignment="Right" VerticalAlignment="Center" /></Grid>
-                                <TextBlock Grid.Column="3" Text="{Binding Speed}" FontSize="13" FontWeight="Bold" Foreground="#B2C9DB" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="4" Text="{Binding Eta}" FontSize="13" FontWeight="Bold" Foreground="#B2C9DB" VerticalAlignment="Center" />
-                                <Border Grid.Column="5" Background="{Binding StatusBrush}" CornerRadius="7" Padding="7,4" VerticalAlignment="Center" HorizontalAlignment="Left"><StackPanel Orientation="Horizontal" Spacing="5"><Ellipse Width="6" Height="6" Fill="{Binding StatusDotBrush}" VerticalAlignment="Center" /><TextBlock Text="{Binding StatusText}" FontSize="13" FontWeight="ExtraBold" Foreground="{Binding StatusTextBrush}" /></StackPanel></Border>
-                                <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource RowActionStyle}" Tag="{Binding}" Click="ToggleDownload_Click" ToolTipService.ToolTip="Pause / Reprendre"><FontIcon Glyph="{Binding ToggleGlyph}" FontSize="14" /></Button>
-                                    <Button Style="{StaticResource RowActionStyle}" Tag="{Binding}" Click="Limit_Click" ToolTipService.ToolTip="Limite de débit"><FontIcon Glyph="&#xE9D9;" FontSize="14" /></Button>
-                                    <Button Style="{StaticResource RowActionStyle}" Tag="{Binding}" Click="Details_Click" ToolTipService.ToolTip="Détails"><FontIcon Glyph="&#xE8A5;" FontSize="14" /></Button>
-                                    <Button Style="{StaticResource RowActionStyle}" Tag="{Binding}" Click="Folder_Click" ToolTipService.ToolTip="Ouvrir le dossier"><FontIcon Glyph="&#xE8B7;" FontSize="14" /></Button>
-                                    <Button Style="{StaticResource RowActionStyle}" Tag="{Binding}" Click="Remove_Click" ToolTipService.ToolTip="Retirer"><FontIcon Glyph="&#xE74D;" FontSize="14" /></Button>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-                    </DataTemplate>
-                </ListView.ItemTemplate>
+                <ListView.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ListView.ItemTemplate>
             </ListView>
             <StackPanel x:Name="HomeEmptyState" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="9" MaxWidth="420"><FontIcon Glyph="&#xE896;" FontSize="34" Foreground="#45C8ED" HorizontalAlignment="Center" /><TextBlock x:Name="HomeEmptyTitle" Text="Votre file est vide" FontSize="20" FontWeight="ExtraBold" Foreground="#EDF6FC" HorizontalAlignment="Center" /><TextBlock x:Name="HomeEmptyMessage" Text="Ajoutez un lien ou importez un fichier torrent ou Metalink." FontSize="14" Foreground="#AFC5D7" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" /><Button Content="Ajouter un téléchargement" Style="{StaticResource AccentButtonStyle}" Click="AddLink_Click" Margin="0,6,0,0" /></StackPanel>
             </Grid>
@@ -161,7 +137,7 @@
                 <Grid Grid.Row="3">
                     <ListView x:Name="QueueList" ItemsSource="{x:Bind QueueItems, Mode=OneWay}" SelectionMode="None" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListView.ItemContainerStyle><Style TargetType="ListViewItem"><Setter Property="Padding" Value="0" /><Setter Property="Margin" Value="0,0,0,8" /><Setter Property="HorizontalContentAlignment" Value="Stretch" /><Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" /></Style></ListView.ItemContainerStyle>
-                        <ListView.ItemTemplate><DataTemplate><Border Padding="12,9" CornerRadius="12" Background="#FF0D3155" BorderBrush="#1D5C89" BorderThickness="1"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="38" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><FontIcon Glyph="&#xE8FD;" FontSize="17" Foreground="#83B7D4" VerticalAlignment="Center" HorizontalAlignment="Center" /><StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2"><TextBlock Text="{Binding Name}" FontSize="14" FontWeight="ExtraBold" Foreground="#F1F7FC" TextTrimming="CharacterEllipsis" /><TextBlock Text="{Binding QueueDescription}" FontSize="12" Foreground="#ABC2D5" /></StackPanel><StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"><Button Style="{StaticResource RowActionStyle}" Tag="{Binding}" CommandParameter="up" Click="MoveQueue_Click" ToolTipService.ToolTip="Monter dans la file">↑</Button><Button Style="{StaticResource RowActionStyle}" Tag="{Binding}" CommandParameter="down" Click="MoveQueue_Click" ToolTipService.ToolTip="Descendre dans la file">↓</Button></StackPanel></Grid></Border></DataTemplate></ListView.ItemTemplate>
+                        <ListView.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" /></DataTemplate></ListView.ItemTemplate>
                     </ListView>
                     <StackPanel x:Name="QueueEmptyState" Visibility="Collapsed" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="8"><FontIcon Glyph="&#xE73A;" FontSize="32" Foreground="#65D6A4" /><TextBlock Text="La file est à jour" FontSize="18" FontWeight="ExtraBold" Foreground="#EDF6FC" HorizontalAlignment="Center" /><TextBlock Text="Les nouveaux téléchargements apparaîtront ici." FontSize="14" Foreground="#AFC5D7" HorizontalAlignment="Center" /></StackPanel>
                 </Grid>
