@@ -200,7 +200,7 @@ public sealed partial class MainWindow : Window
             if (_service.IsConnected) await _service.SaveSessionAsync();
             await _service.ShutdownAsync();
             _allowClose = true;
-            sender.Close();
+            Close();
         }
         catch
         {
@@ -468,7 +468,7 @@ public sealed partial class MainWindow : Window
         var torrentContent = new StackPanel { Spacing = 9 };
         torrentContent.Children.Add(new TextBlock { Text = "Collez un magnet ou une URL Metalink, ou choisissez un fichier local.", FontSize = 14, TextWrapping = TextWrapping.Wrap });
         torrentContent.Children.Add(magnetInput);
-        torrentContent.Children.Add(new TextBlock { Text = "Formats locaux acceptés : .torrent, .metalink et .meta4.", FontSize = 12, Foreground = Microsoft.UI.Xaml.Media.Brushes.LightGray });
+        torrentContent.Children.Add(new TextBlock { Text = "Formats locaux acceptés : .torrent, .metalink et .meta4.", FontSize = 12, Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Colors.LightGray) });
         torrentContent.Children.Add(new TextBlock { Text = "Options avancées · appliquées au moteur aria2", FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Margin = new Thickness(0, 4, 0, 0) });
         torrentContent.Children.Add(new TextBlock { Text = "Limite de débit", FontSize = 12 });
         torrentContent.Children.Add(torrentSpeedLimit);
