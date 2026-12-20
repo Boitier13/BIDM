@@ -160,9 +160,9 @@ internal static class Program
         var root = Path.Combine(Path.GetTempPath(), "BDM.FunctionalChecks", Guid.NewGuid().ToString("N"));
         var downloadDirectory = Path.Combine(root, "downloads");
         var runtimeDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BDM", "functional-checks", Guid.NewGuid().ToString("N"));
-        var expected = new byte[192 * 1024];
+        var expected = new byte[2 * 1024 * 1024];
         new Random(1729).NextBytes(expected);
-        await using var httpServer = new LocalFileServer(expected);
+        await using var httpServer = new LocalFileServer(expected, TimeSpan.FromMilliseconds(8));
         var service = new Aria2DownloadService(settings => new Aria2ProcessOptions
         {
             ExecutablePath = aria2Path,
@@ -188,18 +188,44 @@ internal static class Program
             while (DateTime.UtcNow < deadline)
             {
                 await service.RefreshAsync();
-                item = service.Items.SingleOrDefault();
-                if (item?.Status == "Terminé") break;
+                item = service.Items.SingleOrDefault(candidate => candidate.Name == "sample.bin");
                 if (item?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a download error: {item.ErrorMessage}");
-                await Task.Delay(200);
+                if (item?.Status == "En cours" && item.Progress > 0) break;
+                await Task.Delay(100);
+            }
+            Assert(item?.Status == "En cours", "real aria2 transfer becomes active");
+            await service.ToggleAsync(item!);
+            Assert(item!.Status == "En pause", "active aria2 transfer pauses");
+            await service.ToggleAsync(item);
+            Assert(item.Status == "En cours", "paused aria2 transfer resumes");
+
+            deadline = DateTime.UtcNow + TimeSpan.FromSeconds(40);
+            while (DateTime.UtcNow < deadline && item.Status != "Terminé")
+            {
+                await service.RefreshAsync();
+                item = service.Items.Single(candidate => candidate.Name == "sample.bin");
+                if (item.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a download error: {item.ErrorMessage}");
+                if (item.Status != "Terminé") await Task.Delay(150);
             }
 
-            Assert(item?.Status == "Terminé", "real aria2 transfer reaches the completed state");
-            Assert(item!.Progress == 100, "completed transfer reports 100 percent");
+            Assert(item.Status == "Terminé", "real aria2 transfer reaches the completed state");
+            Assert(item.Progress == 100, "completed transfer reports 100 percent");
             Assert(File.Exists(item.TargetPath), "downloaded file exists at aria2's reported path");
             Assert((await File.ReadAllBytesAsync(item.TargetPath)).SequenceEqual(expected), "downloaded bytes match the local HTTP source");
+
+            var cancelUri = new Uri(new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/cancel.bin");
+            await service.AddUriAsync(cancelUri.AbsoluteUri, downloadDirectory, new DownloadOptions(), startPaused: true);
+            await service.RefreshAsync();
+            var cancelled = service.Items.Single(candidate => candidate.Name == "cancel.bin");
+            Assert(cancelled.Status == "En pause", "new aria2 transfer can be queued paused");
+            await service.RemoveAsync(cancelled);
+            Assert(service.Items.All(candidate => candidate.EngineId != cancelled.EngineId), "removing a paused transfer removes it from the live queue");
+
+            var cleared = await service.ClearCompletedAsync();
+            Assert(cleared == 1, "clear-completed removes the completed aria2 result");
+            Assert(service.Items.Count == 0, "cleared downloads disappear from the service snapshot");
             await service.SaveSessionAsync();
-            Console.WriteLine("Real aria2 HTTP transfer passed.");
+            Console.WriteLine("Real aria2 HTTP download, pause/resume, cancellation and history clearing passed.");
         }
         finally
         {
@@ -338,13 +364,15 @@ internal static class Program
     private sealed class LocalFileServer : IAsyncDisposable
     {
         private readonly byte[] _content;
+        private readonly TimeSpan _chunkDelay;
         private readonly TcpListener _listener;
         private readonly CancellationTokenSource _stop = new();
         private readonly Task _serverTask;
 
-        public LocalFileServer(byte[] content)
+        public LocalFileServer(byte[] content, TimeSpan chunkDelay)
         {
             _content = content;
+            _chunkDelay = chunkDelay;
             _listener = new TcpListener(IPAddress.Loopback, 0);
             _listener.Start();
             var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
@@ -363,10 +391,12 @@ internal static class Program
                 catch (OperationCanceledException) { break; }
                 catch (ObjectDisposedException) { break; }
 
-                using (client)
+                try
                 {
-                    var stream = client.GetStream();
-                    var request = await ReadRequestHeadersAsync(stream, _stop.Token);
+                    using (client)
+                    {
+                        var stream = client.GetStream();
+                        var request = await ReadRequestHeadersAsync(stream, _stop.Token);
                     var firstLine = request.Split("\r\n", StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
                     var method = firstLine.Split(' ', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
                     var rangeLine = request.Split("\r\n", StringSplitOptions.RemoveEmptyEntries)
@@ -403,9 +433,17 @@ internal static class Program
                         headers.Append($"Content-Range: bytes {start}-{end}/{_content.Length}\r\n");
                     headers.Append("\r\n");
                     await stream.WriteAsync(Encoding.ASCII.GetBytes(headers.ToString()), _stop.Token);
-                    if (body.Length > 0) await stream.WriteAsync(body, _stop.Token);
-                    await stream.FlushAsync(_stop.Token);
+                    for (var offset = 0; offset < body.Length; offset += 16 * 1024)
+                    {
+                        var count = Math.Min(16 * 1024, body.Length - offset);
+                        await stream.WriteAsync(body.AsMemory(offset, count), _stop.Token);
+                        await stream.FlushAsync(_stop.Token);
+                        if (_chunkDelay > TimeSpan.Zero) await Task.Delay(_chunkDelay, _stop.Token);
+                    }
+                    }
                 }
+                catch (IOException) { }
+                catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
             }
         }
 
