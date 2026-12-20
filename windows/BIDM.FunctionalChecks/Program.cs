@@ -36,13 +36,13 @@ internal static class Program
             }
             if (args.Contains("--test-torrent-selection-ui", StringComparer.OrdinalIgnoreCase))
             {
-                var desktopPath = ReadArgument(args, "--desktop-path")
+                var torrentUiDesktopPath = ReadArgument(args, "--desktop-path")
                     ?? throw new ArgumentException("--desktop-path is required for --test-torrent-selection-ui.");
-                var uiAutomationScript = ReadArgument(args, "--ui-automation-script")
+                var torrentUiScript = ReadArgument(args, "--ui-automation-script")
                     ?? throw new ArgumentException("--ui-automation-script is required for --test-torrent-selection-ui.");
-                var uiArtifactDirectory = ReadArgument(args, "--ui-artifact-directory")
+                var torrentUiArtifactDirectory = ReadArgument(args, "--ui-artifact-directory")
                     ?? throw new ArgumentException("--ui-artifact-directory is required for --test-torrent-selection-ui.");
-                await TestTorrentSelectionWinUiAsync(desktopPath, uiAutomationScript, uiArtifactDirectory);
+                await TestTorrentSelectionWinUiAsync(torrentUiDesktopPath, torrentUiScript, torrentUiArtifactDirectory);
                 return 0;
             }
 
