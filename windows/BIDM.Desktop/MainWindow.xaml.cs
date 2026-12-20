@@ -324,8 +324,9 @@ public sealed partial class MainWindow : Window
             EngineStateText.Text = _service.IsConnected ? "Moteur connecté" : "Moteur non connecté";
             QueueLimitInfo.Text = _service.IsConnected ? "Limite transmise à aria2." : "Valeur d’aperçu uniquement.";
         }
-        catch
+        catch (Exception exception)
         {
+            App.WriteStartupDiagnostic($"aria2 initialization failed: {exception}");
             EngineStateText.Text = "Moteur indisponible";
             QueueLimitInfo.Text = "Limite non appliquée : moteur aria2 indisponible.";
             engineWarning = "Le moteur aria2 n’a pas pu démarrer. Vérifiez que aria2c.exe et ses bibliothèques sont installés dans le dossier aria2 de BDM.";
