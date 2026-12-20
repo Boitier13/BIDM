@@ -683,6 +683,7 @@ internal static class Program
             startInfo.ArgumentList.Add(desktopPath);
             startInfo.ArgumentList.Add(httpServer.Url);
             startInfo.Environment["BDM_PROFILE_ROOT"] = profile;
+            Console.WriteLine("Starting the packaged Edge extension → BDM integration and configured-directory transfer check.");
             node = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the packaged extension integration harness.");
             var stdoutTask = node.StandardOutput.ReadToEndAsync();
             var stderrTask = node.StandardError.ReadToEndAsync();
@@ -700,6 +701,7 @@ internal static class Program
             var output = await stdoutTask;
             var errorOutput = await stderrTask;
             var desktopDiagnostics = DescribePublishedDesktopProcesses(desktopPath, desktopProcess);
+            Console.WriteLine($"Browser/native-host harness exited with {node.ExitCode}; stdout={output}; stderr={errorOutput}");
             var startupLogPath = Path.Combine(profile, "BDM", "logs", "desktop-startup.log");
             var startupLog = File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "No managed startup log was written.";
             Console.WriteLine($"Live desktop process diagnostic: {desktopDiagnostics}");
@@ -709,6 +711,7 @@ internal static class Program
                 Assert(result.RootElement.GetProperty("ok").GetBoolean(), "packaged browser flow was accepted by BDM");
 
             var downloadedPath = Path.Combine(downloads, "sample.bin");
+            Console.WriteLine($"Verifying browser-submitted file at {downloadedPath}; expected bytes={content.Length}.");
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             while (DateTime.UtcNow < deadline)
             {
