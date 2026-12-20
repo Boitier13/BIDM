@@ -94,7 +94,7 @@ jobs:
           $arguments = @(
             "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
             "--configuration", "Release", "--runtime", "win-x64", "--",
-            "--aria2-path", "$env:ARIA2_PATH",
+            "--aria2-path", (Join-Path $app "aria2\\aria2c.exe"),
             "--desktop-path", (Join-Path $app "BDM.exe"),
             "--browser-host-path", (Join-Path $app "native-host\BDM.BrowserHost.exe"),
             "--edge-background-path", (Join-Path $app "extensions\edge\background.js"),

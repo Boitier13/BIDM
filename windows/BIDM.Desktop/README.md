@@ -23,7 +23,7 @@ Avec le SDK .NET 8 et une machine Windows 10/11 x64 :
 .\windows\verify-bidm.ps1 -Configuration Release
 ```
 
-Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités du runtime aria2, crée le paquet, puis lance les contrôles fonctionnels. Le contrôle aria2 réel télécharge un fichier depuis un serveur HTTP local et vérifie progression, pause/reprise, suppression d’un transfert en pause et effacement de l’historique. Un autre contrôle exerce le worker Edge et l’hôte Native Messaging jusqu’au named pipe BDM, avec un répondant de test. L’API navigateur y est simulée : aucun navigateur Edge/Chrome n’est lancé et ce contrôle ne démarre pas la fenêtre WinUI.
+Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités du runtime aria2, crée le paquet, puis lance les contrôles fonctionnels. Le contrôle aria2 réel utilise le `aria2c.exe` copié dans le paquet pour télécharger un fichier depuis un serveur HTTP local; il vérifie progression, pause/reprise, suppression d’un transfert en pause et effacement de l’historique. Un autre contrôle exerce le worker Edge et l’hôte Native Messaging jusqu’au named pipe BDM, avec un répondant de test. L’API navigateur y est simulée : aucun navigateur Edge/Chrome n’est lancé et ce contrôle ne démarre pas la fenêtre WinUI.
 
 Pour lancer seulement les contrôles cœur et aria2 avec un runtime local :
 
