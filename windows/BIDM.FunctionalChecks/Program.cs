@@ -612,6 +612,8 @@ internal static class Program
             desktopProcess = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start BDM in minimal-XAML mode.");
             var title = await WaitForVisibleMainWindowAsync(desktopProcess, startupLogPath, TimeSpan.FromSeconds(20));
             Assert(title == "BDM XAML Probe", $"minimal compiled XAML window is the visible window; actual title='{title}'");
+            var probeLog = File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "No startup log was written.";
+            Console.WriteLine($"Minimal XAML probe startup diagnostics: {probeLog}");
             Console.WriteLine($"PASS: packaged BDM displayed its minimal compiled XAML window '{title}'.");
         }
         finally
