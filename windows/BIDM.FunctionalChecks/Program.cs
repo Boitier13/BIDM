@@ -21,8 +21,9 @@ internal static class Program
             await TestRpcClientAsync();
             await TestBrowserPipeAsync();
             var aria2Path = ReadArgument(args, "--aria2-path");
+            var sftpServerPath = ReadArgument(args, "--sftp-server-path");
             if (!string.IsNullOrWhiteSpace(aria2Path))
-                await TestRealAria2DownloadAsync(aria2Path);
+                await TestRealAria2DownloadAsync(aria2Path, sftpServerPath);
             else
                 Console.WriteLine("Real aria2 transfer skipped (no --aria2-path supplied).");
 
@@ -171,7 +172,7 @@ internal static class Program
         }
     }
 
-    private static async Task TestRealAria2DownloadAsync(string aria2Path)
+    private static async Task TestRealAria2DownloadAsync(string aria2Path, string? sftpServerPath)
     {
         aria2Path = Path.GetFullPath(aria2Path);
         Assert(File.Exists(aria2Path), $"aria2 executable exists: {aria2Path}");
@@ -182,6 +183,7 @@ internal static class Program
         new Random(1729).NextBytes(expected);
         await using var httpServer = new LocalFileServer(expected, TimeSpan.FromMilliseconds(8));
         await using var ftpServer = new LocalFtpServer(expected);
+        LocalSftpServer? sftpServer = null;
         var service = new Aria2DownloadService(settings => new Aria2ProcessOptions
         {
             ExecutablePath = aria2Path,
@@ -194,6 +196,18 @@ internal static class Program
 
         try
         {
+            if (!string.IsNullOrWhiteSpace(sftpServerPath))
+            {
+                var remoteRoot = Path.Combine(root, "sftp-root");
+                Directory.CreateDirectory(remoteRoot);
+                await File.WriteAllBytesAsync(Path.Combine(remoteRoot, "sftp.bin"), expected);
+                sftpServer = await LocalSftpServer.StartAsync(sftpServerPath, remoteRoot, Path.Combine(root, "sftp-ready.json"));
+            }
+            else
+            {
+                Console.WriteLine("Real SFTP transfer skipped (no --sftp-server-path supplied).");
+            }
+
             await service.InitializeAsync(new BdmSettings
             {
                 DownloadDirectory = downloadDirectory,
@@ -269,6 +283,25 @@ internal static class Program
             Assert(ftpItem?.Status == "Terminé", $"real aria2 FTP transfer reaches the completed state; current tasks: {ftpDiagnostics}");
             Assert((await File.ReadAllBytesAsync(ftpItem!.TargetPath)).SequenceEqual(expected), "FTP transfer bytes match the local FTP server payload");
 
+            if (sftpServer is not null)
+            {
+                var sftpDirectory = Path.Combine(downloadDirectory, "sftp");
+                await service.AddUriAsync(sftpServer.Url, sftpDirectory, new DownloadOptions(), startPaused: false);
+                deadline = DateTime.UtcNow + TimeSpan.FromSeconds(45);
+                DownloadItem? sftpItem = null;
+                while (DateTime.UtcNow < deadline)
+                {
+                    await service.RefreshAsync();
+                    sftpItem = service.Items.SingleOrDefault(candidate => candidate.Name == "sftp.bin" && candidate.Source.EndsWith("SFTP", StringComparison.OrdinalIgnoreCase));
+                    if (sftpItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported an SFTP error: {sftpItem.ErrorMessage}");
+                    if (sftpItem?.Status == "Terminé") break;
+                    await Task.Delay(100);
+                }
+                var sftpDiagnostics = string.Join(", ", service.Items.Select(candidate => candidate.Name + "[" + candidate.Source + "]=" + candidate.Status + ":" + candidate.Progress + "%:" + candidate.TargetPath + ":" + candidate.ErrorMessage));
+                Assert(sftpItem?.Status == "Terminé", $"real aria2 SFTP transfer reaches the completed state; current tasks: {sftpDiagnostics}");
+                Assert((await File.ReadAllBytesAsync(sftpItem!.TargetPath)).SequenceEqual(expected), "SFTP transfer bytes match the encrypted loopback SSH server payload");
+            }
+
             var torrentDirectory = Path.Combine(downloadDirectory, "torrent");
             var torrent = BuildSingleFileWebSeedTorrent(expected, new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/");
             await service.AddTorrentAsync(torrent, "local-webseed.torrent", torrentDirectory, new DownloadOptions(), startPaused: false);
@@ -301,16 +334,20 @@ internal static class Program
 
             var completedBeforeClear = service.Items.Count(candidate => candidate.Status == "Terminé");
             var cleared = await service.ClearCompletedAsync();
-            Assert(cleared == completedBeforeClear && completedBeforeClear >= 3, "clear-completed removes all completed HTTP, FTP, Metalink and torrent aria2 results");
+            var minimumCompletedResults = sftpServer is null ? 3 : 4;
+            Assert(cleared == completedBeforeClear && completedBeforeClear >= minimumCompletedResults, "clear-completed removes all completed protocol test results");
             Assert(service.Items.Count == 0, "cleared downloads disappear from the service snapshot");
             await service.SaveSessionAsync();
-            Console.WriteLine("Real aria2 HTTP, FTP, Metalink and torrent web-seed downloads, pause/resume, cancellation and history clearing passed.");
+            Console.WriteLine(sftpServer is null
+                ? "Real aria2 HTTP, FTP, Metalink and torrent web-seed downloads, pause/resume, cancellation and history clearing passed; SFTP was skipped."
+                : "Real aria2 HTTP, FTP, SFTP, Metalink and torrent web-seed downloads, pause/resume, cancellation and history clearing passed.");
         }
         finally
         {
             try { await service.ShutdownAsync(); }
             finally
             {
+                if (sftpServer is not null) await sftpServer.DisposeAsync();
                 try { Directory.Delete(root, recursive: true); }
                 catch (DirectoryNotFoundException) { }
                 try { Directory.Delete(runtimeDirectory, recursive: true); }
@@ -691,6 +728,92 @@ internal static class Program
     private static void Assert(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private sealed class LocalSftpServer : IAsyncDisposable
+    {
+        private readonly Process _process;
+        private readonly Task<string> _stdout;
+        private readonly Task<string> _stderr;
+
+        private LocalSftpServer(Process process, Task<string> stdout, Task<string> stderr, int port)
+        {
+            _process = process;
+            _stdout = stdout;
+            _stderr = stderr;
+            Url = $"sftp://bdm-test@127.0.0.1:{port}/sftp.bin";
+        }
+
+        public string Url { get; }
+
+        public static async Task<LocalSftpServer> StartAsync(string scriptPath, string root, string readyFile)
+        {
+            scriptPath = Path.GetFullPath(scriptPath);
+            Assert(File.Exists(scriptPath), $"SFTP test server script exists: {scriptPath}");
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "python",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add(scriptPath);
+            startInfo.ArgumentList.Add("--root");
+            startInfo.ArgumentList.Add(Path.GetFullPath(root));
+            startInfo.ArgumentList.Add("--ready-file");
+            startInfo.ArgumentList.Add(Path.GetFullPath(readyFile));
+            var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the loopback SFTP test server.");
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            try
+            {
+                var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (process.HasExited)
+                        throw new InvalidOperationException($"SFTP test server exited with code {process.ExitCode}: {await stderr} {await stdout}");
+                    if (File.Exists(readyFile))
+                    {
+                        using var ready = JsonDocument.Parse(await File.ReadAllTextAsync(readyFile));
+                        var port = ready.RootElement.GetProperty("port").GetInt32();
+                        Assert(port is > 0 and <= 65535, $"SFTP test server announced a valid port: {port}");
+                        return new LocalSftpServer(process, stdout, stderr, port);
+                    }
+                    await Task.Delay(100);
+                }
+                throw new TimeoutException("SFTP test server did not publish its ready port within 20 seconds.");
+            }
+            catch
+            {
+                try
+                {
+                    if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch (InvalidOperationException) { }
+                catch (TimeoutException) { }
+                process.Dispose();
+                throw;
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (!_process.HasExited)
+            {
+                try { _process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                try { await _process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException) { throw new InvalidOperationException("Loopback SFTP test server did not stop promptly."); }
+            }
+            try
+            {
+                await Task.WhenAll(_stdout, _stderr).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (TimeoutException) { throw new InvalidOperationException("SFTP test server output streams did not close promptly."); }
+            _process.Dispose();
+        }
     }
 
     private sealed class LocalFtpServer : IAsyncDisposable

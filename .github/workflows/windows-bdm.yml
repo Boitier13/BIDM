@@ -40,6 +40,15 @@ jobs:
         with:
           node-version: 22
 
+      - name: Setup Python for the loopback SFTP test server
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned SFTP test-server dependency
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check --no-input "asyncssh==2.25.0"
+
       - name: Restore and compile BDM and browser host
         id: compile
         shell: pwsh
@@ -101,6 +110,7 @@ jobs:
             "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
             "--configuration", "Release", "--runtime", "win-x64", "--",
             "--aria2-path", (Join-Path $app "aria2\\aria2c.exe"),
+            "--sftp-server-path", "windows/BIDM.FunctionalChecks/sftp-test-server.py",
             "--desktop-path", (Join-Path $app "BDM.exe"),
             "--browser-host-path", (Join-Path $app "native-host\BDM.BrowserHost.exe"),
             "--edge-background-path", (Join-Path $app "extensions\edge\background.js"),
@@ -132,6 +142,7 @@ jobs:
             "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
             "--configuration", "Release", "--runtime", "win-x64", "--",
             "--aria2-path", (Join-Path $app "aria2\\aria2c.exe"),
+            "--sftp-server-path", "windows/BIDM.FunctionalChecks/sftp-test-server.py",
             "--desktop-path", (Join-Path $app "BDM.exe"),
             "--browser-host-path", (Join-Path $app "native-host\\BDM.BrowserHost.exe"),
             "--edge-background-path", (Join-Path $app "extensions\\edge\\background.js"),
