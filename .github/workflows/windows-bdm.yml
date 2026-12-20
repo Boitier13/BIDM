@@ -141,6 +141,49 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Diagnose baseline WinUI XAML runtime
+        if: (github.event_name == 'workflow_dispatch' && inputs.live_desktop_smoke) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-winui]'))
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $ErrorActionPreference = "Stop"
+          $probeOutput = Join-Path $env:RUNNER_TEMP "bdm-winui-runtime-probe"
+          & dotnet publish "windows/BIDM.WinUIProbe/BIDM.WinUIProbe.csproj" --configuration Release --runtime win-x64 --self-contained true --output $probeOutput
+          if ($LASTEXITCODE -ne 0) { throw "The independent WinUI runtime probe failed to publish." }
+
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class BdmProbeWindow {
+            [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+          }
+          '@
+          $probeExe = Join-Path $probeOutput "BDM.WinUIProbe.exe"
+          $probe = Start-Process -FilePath $probeExe -WorkingDirectory $probeOutput -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(20)
+            $visibleTitle = $null
+            while ((Get-Date) -lt $deadline) {
+              $probe.Refresh()
+              if ($probe.HasExited) { throw "The independent WinUI probe exited with code $($probe.ExitCode) before creating a window." }
+              if ($probe.MainWindowHandle -ne [IntPtr]::Zero -and [BdmProbeWindow]::IsWindowVisible($probe.MainWindowHandle)) {
+                $title = [System.Text.StringBuilder]::new(512)
+                [void][BdmProbeWindow]::GetWindowText($probe.MainWindowHandle, $title, $title.Capacity)
+                if ($title.ToString() -eq "BDM WinUI Runtime Probe") { $visibleTitle = $title.ToString(); break }
+              }
+              Start-Sleep -Milliseconds 150
+            }
+            if (-not $visibleTitle) { throw "The independent WinUI probe did not expose its visible XAML window within 20 seconds." }
+            Write-Host "Independent WinUI XAML probe passed: visible window '$visibleTitle'."
+          }
+          finally {
+            $probe.Refresh()
+            if (-not $probe.HasExited) { Stop-Process -Id $probe.Id -Force -ErrorAction SilentlyContinue }
+            $probe.Dispose()
+          }
+
       - name: Diagnose live WinUI startup in the hosted Windows session
         if: (github.event_name == 'workflow_dispatch' && inputs.live_desktop_smoke) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[live-winui]'))
         shell: pwsh
