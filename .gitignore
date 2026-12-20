@@ -44,3 +44,11 @@ compile
 main.log
 main.trs
 test-suite.log
+
+# .NET / WinUI native Windows build outputs
+windows/**/bin/
+windows/**/obj/
+windows/package/
+
+# Browser extension build staging folders
+browser-extension/packages/

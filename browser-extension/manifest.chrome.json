@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "BDM — Boitier Download Manager",
+  "version": "0.1.0",
+  "description": "Envoyez explicitement des liens à BDM depuis Chrome ou Edge.",
+  "permissions": ["activeTab", "contextMenus", "storage", "nativeMessaging"],
+  "optional_permissions": ["downloads"],
+  "background": { "service_worker": "background.js" },
+  "action": {
+    "default_title": "Envoyer à BDM",
+    "default_popup": "popup.html"
+  },
+  "options_page": "options.html"
+}

@@ -1,0 +1,28 @@
+name: BDM browser extension validation
+
+on:
+  push:
+    paths:
+      - "browser-extension/**"
+      - ".github/workflows/browser-extension.yml"
+  pull_request:
+    paths:
+      - "browser-extension/**"
+      - ".github/workflows/browser-extension.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Build Chrome, Edge and Firefox packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check and package WebExtensions
+        working-directory: browser-extension
+        run: npm run check

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Paramètres de l’extension BDM</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main>
+    <header><span class="brand-mark">B</span><div><small>BDM · EXTENSION</small><h1>Intégration navigateur</h1><p>Chrome, Edge et Firefox partagent ces réglages.</p></div></header>
+    <section class="card">
+      <h2>Envoi explicite</h2>
+      <p>Le bouton de l’extension et le menu contextuel envoient un lien à BDM. Aucune interception automatique n’est nécessaire pour ces actions.</p>
+      <div class="bridge-state" id="bridge-state">L’hôte de messagerie native BDM doit être installé pour transmettre les liens.</div>
+    </section>
+    <section class="card">
+      <h2>Interception automatique (facultative)</h2>
+      <p>Quand elle est activée, les téléchargements correspondant aux règles ci-dessous sont d’abord proposés à BDM. Si BDM ne les accepte pas, le navigateur poursuit son téléchargement normal.</p>
+      <label class="toggle-row"><input type="checkbox" id="automatic"><span>Proposer automatiquement certains téléchargements à BDM</span></label>
+      <label class="field"><span>Extensions autorisées</span><textarea id="extensions" rows="2" placeholder=".zip, .7z, .pdf, .iso"></textarea><small>Laisser vide pour ne pas filtrer par extension (déconseillé).</small></label>
+      <label class="field"><span>Sites exclus</span><textarea id="excluded-domains" rows="2" placeholder="exemple.com, intranet.local"></textarea><small>Un domaine par ligne ou séparé par des virgules.</small></label>
+      <button id="save" class="primary">Enregistrer</button>
+      <p id="status" role="status" class="status"></p>
+    </section>
+    <p class="footnote">L’interception nécessite une permission de téléchargements, demandée uniquement lorsque vous l’activez. Vous pouvez toujours envoyer un lien manuellement.</p>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>

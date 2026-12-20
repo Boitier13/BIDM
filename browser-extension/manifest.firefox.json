@@ -1,0 +1,22 @@
+{
+  "manifest_version": 2,
+  "name": "BDM — Boitier Download Manager",
+  "version": "0.1.0",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "bdm@boitier13"
+    }
+  },
+  "description": "Envoyez explicitement des liens à BDM depuis Firefox.",
+  "permissions": ["activeTab", "contextMenus", "storage", "nativeMessaging"],
+  "optional_permissions": ["downloads"],
+  "background": { "scripts": ["background.js"], "persistent": false },
+  "browser_action": {
+    "default_title": "Envoyer à BDM",
+    "default_popup": "popup.html"
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "browser_specific_settings": {
+    "gecko": { "id": "bdm@boitier-download-manager.local", "strict_min_version": "115.0" }
+  }
+}
