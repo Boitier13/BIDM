@@ -74,6 +74,7 @@ public sealed partial class MainWindow : Window
 
     private void BuildUi()
     {
+        Title = "BDM — Boitier Download Manager";
         // The app's packaged App.xaml loads, but any generated Window.InitializeComponent
         // currently throws XamlParseException on the Windows runner. Build this same
         // interaction surface in code so the actual desktop window remains usable.
