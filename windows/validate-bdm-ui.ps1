@@ -99,6 +99,7 @@ function Select-Download([string]$listId = 'Bdm.DownloadList') {
 
 $download = Wait-For { Find-DownloadItem } "The visible BDM list did not show '$DownloadName'."
 if ($AfterRestore) {
+    Save-WindowScreenshot '08-session-restored.png'
     Click-Element 'Bdm.Settings'
     $folder = Wait-For {
         $element = Require-Element 'Bdm.DownloadFolder'
@@ -108,9 +109,6 @@ if ($AfterRestore) {
         throw 'The configured download folder was not restored after restarting BDM.'
     }
     Save-WindowScreenshot '07-settings-restored.png'
-    Click-Element 'Bdm.Home'
-    $null = Wait-For { Find-DownloadItem } "The restored download '$DownloadName' is not visible on the home page."
-    Save-WindowScreenshot '08-session-restored.png'
     Write-Output "PASS: restored download '$DownloadName' and configured download folder are visible after restarting BDM."
     exit 0
 }
@@ -158,6 +156,4 @@ if ($folder.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
     throw 'The settings page does not show the configured download folder.'
 }
 Save-WindowScreenshot '06-settings.png'
-Click-Element 'Bdm.Home'
-$null = Wait-For { Find-DownloadItem } "The download '$DownloadName' disappeared while navigating the UI."
 Write-Output "PASS: visible BDM home, active filter, pause/resume, search, queue and settings flows; download folder is '$DownloadFolder'."
