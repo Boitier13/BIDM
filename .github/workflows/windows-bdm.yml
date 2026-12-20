@@ -85,7 +85,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $path)) { throw "Expected package file is missing: $path" }
           }
 
-      - name: Run service tests and packaged Edge-to-WinUI download smoke test
+      - name: Run service tests and packaged Edge-to-BDM-pipe integration checks
         shell: pwsh
         run: |
           $ErrorActionPreference = "Continue"

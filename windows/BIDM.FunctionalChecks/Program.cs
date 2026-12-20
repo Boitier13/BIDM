@@ -31,9 +31,14 @@ internal static class Program
             var extensionHarnessPath = ReadArgument(args, "--extension-harness-path");
             if (!string.IsNullOrWhiteSpace(desktopPath) && !string.IsNullOrWhiteSpace(browserHostPath) &&
                 !string.IsNullOrWhiteSpace(extensionBackgroundPath) && !string.IsNullOrWhiteSpace(extensionHarnessPath))
-                await TestPublishedBrowserFlowAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
+            {
+                if (args.Contains("--test-live-desktop", StringComparer.OrdinalIgnoreCase))
+                    await TestPublishedBrowserFlowAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
+                else
+                    await TestPackagedBrowserBridgeAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
+            }
             else
-                Console.WriteLine("Packaged WinUI/native-host browser flow skipped (package paths not supplied).");
+                Console.WriteLine("Packaged browser bridge check skipped (package paths not supplied).");
 
             Console.WriteLine("All BDM functional checks passed.");
             return 0;
@@ -252,6 +257,81 @@ internal static class Program
                 try { Directory.Delete(runtimeDirectory, recursive: true); }
                 catch (DirectoryNotFoundException) { }
             }
+        }
+    }
+
+    private static async Task TestPackagedBrowserBridgeAsync(string desktopPath, string browserHostPath, string extensionBackgroundPath, string extensionHarnessPath)
+    {
+        desktopPath = Path.GetFullPath(desktopPath);
+        browserHostPath = Path.GetFullPath(browserHostPath);
+        extensionBackgroundPath = Path.GetFullPath(extensionBackgroundPath);
+        extensionHarnessPath = Path.GetFullPath(extensionHarnessPath);
+        Assert(File.Exists(desktopPath), $"published WinUI app exists: {desktopPath}");
+        Assert(File.Exists(browserHostPath), $"published Native Messaging host exists: {browserHostPath}");
+        Assert(File.Exists(extensionBackgroundPath), $"packaged Edge extension worker exists: {extensionBackgroundPath}");
+        Assert(File.Exists(extensionHarnessPath), $"extension/native-host integration harness exists: {extensionHarnessPath}");
+
+        string? receivedUrl = null;
+        await using var bridge = new BrowserMessageServer((request, _) =>
+        {
+            var valid = request.Version == 1 && request.Type == "add-downloads" && request.Urls.Count == 1;
+            if (valid && request.Source == "toolbar") receivedUrl = request.Urls[0];
+            return Task.FromResult(new BrowserBridgeReply("accepted", valid, "bridge received request"));
+        });
+        bridge.Start();
+        var readiness = await SendBrowserRequestAsync(new BrowserBridgeRequest(1, "add-downloads", "readiness", ["https://example.invalid/ready"]));
+        Assert(readiness.Accepted, "the BDM named pipe is accepting connections before launching the native host");
+        await Task.Delay(100);
+
+        var root = Path.Combine(Path.GetTempPath(), "BDM.PackagedBrowserBridge", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        Process? node = null;
+        try
+        {
+            var placeholderAppPath = Path.Combine(root, "BDM.exe");
+            await File.WriteAllTextAsync(placeholderAppPath, "The bridge is already listening; the host must not launch the desktop app.");
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "node",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add(extensionHarnessPath);
+            startInfo.ArgumentList.Add(extensionBackgroundPath);
+            startInfo.ArgumentList.Add(browserHostPath);
+            startInfo.ArgumentList.Add(placeholderAppPath);
+            startInfo.ArgumentList.Add("https://example.invalid/bdm-bridge-check.bin");
+            node = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the browser bridge integration harness.");
+            var stdoutTask = node.StandardOutput.ReadToEndAsync();
+            var stderrTask = node.StandardError.ReadToEndAsync();
+            try { await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
+            catch (TimeoutException)
+            {
+                try { node.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                throw new TimeoutException("The packaged Edge extension/native messaging bridge timed out.");
+            }
+            var output = await stdoutTask;
+            var errorOutput = await stderrTask;
+            Assert(node.ExitCode == 0, $"extension-to-native-host bridge succeeded: {errorOutput} {output}");
+            using (var result = JsonDocument.Parse(output))
+                Assert(result.RootElement.GetProperty("ok").GetBoolean(), "extension request reached the BDM named pipe");
+            Assert(receivedUrl == "https://example.invalid/bdm-bridge-check.bin", "the original URL arrives unchanged at the BDM bridge");
+            Console.WriteLine("Packaged Edge extension worker → Native Messaging host → BDM named-pipe request/acknowledgment passed.");
+        }
+        finally
+        {
+            if (node is { HasExited: false })
+            {
+                try { node.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                try { await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException) { }
+            }
+            try { Directory.Delete(root, recursive: true); }
+            catch (DirectoryNotFoundException) { }
         }
     }
 

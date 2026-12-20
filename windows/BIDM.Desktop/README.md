@@ -2,7 +2,7 @@
 
 Projet WinUI 3/XAML ciblant Windows 10/11. `MainWindow` consomme `IDownloadService`; `Aria2DownloadService` est l’implémentation par défaut et pilote aria2 via son processus supervisé et son RPC loopback authentifié. Le moteur expose les transferts HTTP(S), FTP/SFTP, magnet, torrent et Metalink, ainsi que pause/reprise, réordonnancement, suppression, limites de débit et simultanéité. `DemoDownloadService` reste disponible pour les tests visuels injectés, mais n’est plus le service par défaut.
 
-Le workflow Windows compile et publie BDM, l’hôte Native Messaging, les extensions Chrome/Edge/Firefox et un runtime aria2 épinglé par version et SHA-256. Il vérifie les capacités annoncées par aria2 (HTTPS, BitTorrent, Metalink et SFTP), exécute un transfert HTTP aria2 réel avec son cycle de vie, puis lance le paquet publié pour un contrôle d’intégration : code du worker Edge → trame Native Messaging → hôte Windows → application WinUI → aria2 fourni dans le paquet → transfert HTTP local. Le worker est exercé avec une API d’extension simulée, pas dans un navigateur réel. **Il reste à vérifier manuellement le chargement et les permissions dans Edge/Chrome, l’expérience visuelle interactive et les transferts effectifs FTP, SFTP, BitTorrent et Metalink.**
+Le workflow Windows compile et publie BDM, l’hôte Native Messaging, les extensions Chrome/Edge/Firefox et un runtime aria2 épinglé par version et SHA-256. Il vérifie les capacités annoncées par aria2 (HTTPS, BitTorrent, Metalink et SFTP), exécute un transfert HTTP aria2 réel avec son cycle de vie, puis contrôle le paquet : le worker Edge produit une trame Native Messaging, l’hôte Windows la relaie au named pipe BDM et le test vérifie l’acquittement. Le worker utilise une API d’extension simulée et le named pipe reçoit une réponse de test : l’application WinUI n’est pas démarrée par ce contrôle, et aucun navigateur réel n’est lancé. **Le démarrage interactif de WinUI, le chargement dans Edge/Chrome et les transferts effectifs FTP, SFTP, BitTorrent et Metalink restent à valider.**
 
 Le workflow publie aussi l’archive non installable `BDM-win-x64-unpackaged` comme artefact de CI. Il ne s’agit pas d’un installateur signé. Le runtime aria2 n’est pas inclus au dépôt : `package-bdm.ps1` exige un dossier `-Aria2RuntimeDirectory` contenant `aria2c.exe` et ses DLL; sans moteur dans `app\aria2`, BDM affiche le moteur indisponible et refuse les demandes navigateur.
 
@@ -37,7 +37,17 @@ dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj 
 dotnet run --project windows/BIDM.Desktop/BIDM.Desktop.csproj -r win-x64
 ```
 
-Le CI démarre l’application WinUI publiée et confirme qu’elle accepte une demande du pont et termine un téléchargement. Il ne remplace pas une vérification visuelle par un utilisateur sur le bureau Windows.
+Le workflow CI ne démarre pas WinUI : les runners hébergés ne fournissent pas ici de session de bureau interactive. Pour tenter le vrai lancement et le transfert via l’application, exécuter depuis une session Windows interactive (le worker reste piloté par une API simulée, pas par Edge lui-même) :
+
+```powershell
+dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release --runtime win-x64 -- `
+  --aria2-path C:\build\aria2\aria2c.exe `
+  --desktop-path C:\bdm\app\BDM.exe `
+  --browser-host-path C:\bdm\app\native-host\BDM.BrowserHost.exe `
+  --edge-background-path C:\bdm\app\extensions\edge\background.js `
+  --extension-harness-path browser-extension\test-native-flow.mjs `
+  --test-live-desktop
+```
 
 ## Extension et hôte natif Windows
 
