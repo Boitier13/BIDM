@@ -32,15 +32,24 @@ if ($inputFile) {
 }
 
 if ($inputFile -and $compiler) {
+    Publish-Diagnostic "Beginning a direct XamlCompiler rerun."
     $diagnosticOutput = Join-Path $inputFile.DirectoryName "output-diagnostic.json"
-    $compilerMessages = @(& $compiler.FullName $inputFile.FullName $diagnosticOutput 2>&1)
-    $compilerExitCode = $LASTEXITCODE
-    Publish-Diagnostic "Direct XamlCompiler exit code: $compilerExitCode; console lines: $($compilerMessages.Count)"
-    foreach ($line in $compilerMessages | Select-Object -Last 20) {
-        Publish-Diagnostic $line.ToString()
+    try {
+        $compilerMessages = @(& $compiler.FullName $inputFile.FullName $diagnosticOutput 2>&1)
+        $compilerExitCode = $LASTEXITCODE
+        Publish-Diagnostic "Direct XamlCompiler exit code: $compilerExitCode; console lines: $($compilerMessages.Count)"
+        foreach ($line in $compilerMessages | Select-Object -Last 20) {
+            Publish-Diagnostic $line.ToString()
+        }
+    }
+    catch {
+        Publish-Diagnostic "Direct XamlCompiler invocation threw $($_.Exception.GetType().FullName): $($_.Exception.Message)"
     }
     if (Test-Path -LiteralPath $diagnosticOutput) {
         $result = Get-Content -LiteralPath $diagnosticOutput -Raw
         Publish-Diagnostic "Direct XamlCompiler output JSON: $($result.Substring(0, [Math]::Min($result.Length, 5000)))"
+    }
+    else {
+        Publish-Diagnostic "The direct XamlCompiler invocation did not create an output JSON."
     }
 }
