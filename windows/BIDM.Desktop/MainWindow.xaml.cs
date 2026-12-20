@@ -807,8 +807,25 @@ public sealed partial class MainWindow : Window
                 return;
             }
             var bytes = (ReadOnlyMemory<byte>)document;
+            var optionsForFile = torrentOptions;
+            if (extension == ".torrent")
+            {
+                IReadOnlyList<TorrentFileDescriptor> torrentFiles;
+                try { torrentFiles = TorrentMetainfoReader.ReadMultiFileEntries(document); }
+                catch (InvalidDataException)
+                {
+                    await ShowMessageAsync("Métadonnées torrent invalides", "BDM ne peut pas afficher la sélection des fichiers de ce torrent. Vérifiez le fichier puis réessayez.");
+                    return;
+                }
+                if (torrentFiles.Count > 1)
+                {
+                    var selection = await SelectTorrentFilesAsync(file.Name, torrentFiles);
+                    if (!selection.Confirmed) return;
+                    optionsForFile = optionsForFile with { SelectedTorrentFiles = selection.SelectedIndices };
+                }
+            }
             Func<Task> addOperation = extension == ".torrent"
-                ? () => _service.AddTorrentAsync(bytes, file.Name, DownloadFolderBox.Text, torrentOptions, startPaused: false)
+                ? () => _service.AddTorrentAsync(bytes, file.Name, DownloadFolderBox.Text, optionsForFile, startPaused: false)
                 : () => _service.AddMetalinkAsync(bytes, file.Name, DownloadFolderBox.Text, torrentOptions, startPaused: false);
             if (!await TryRunServiceActionAsync("importer le fichier", addOperation)) return;
         }
@@ -943,6 +960,59 @@ public sealed partial class MainWindow : Window
         if (output.Length == 0) throw new InvalidDataException("Le fichier est vide.");
         return output.ToArray();
     }
+
+    private async Task<TorrentFileSelectionResult> SelectTorrentFilesAsync(string torrentName, IReadOnlyList<TorrentFileDescriptor> files)
+    {
+        var selectionItems = new ObservableCollection<TorrentFileSelectionItem>(files.Select(file => new TorrentFileSelectionItem(file)));
+        var selectedSize = new TextBlock { FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+        void RefreshSelectedSize()
+        {
+            var selected = selectionItems.Where(item => item.IsSelected).ToList();
+            selectedSize.Text = $"Sélection : {selected.Count} fichier(s) · {DownloadItem.FormatBytes(selected.Sum(item => item.Length))}";
+        }
+        foreach (var item in selectionItems)
+            item.PropertyChanged += (_, args) => { if (args.PropertyName == nameof(TorrentFileSelectionItem.IsSelected)) RefreshSelectedSize(); };
+        RefreshSelectedSize();
+
+        var fileList = new ListView
+        {
+            ItemsSource = selectionItems,
+            ItemTemplate = (DataTemplate)((Grid)Content).Resources["TorrentFileSelectionTemplate"],
+            SelectionMode = ListViewSelectionMode.None,
+            MaxHeight = 340,
+            MinHeight = 120,
+        };
+        AutomationProperties.SetName(fileList, "Fichiers contenus dans le torrent");
+        var content = new StackPanel { Spacing = 8 };
+        content.Children.Add(new TextBlock { Text = $"Choisissez les fichiers à télécharger depuis « {torrentName} ». Tout est sélectionné par défaut.", TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(fileList);
+        content.Children.Add(selectedSize);
+        var dialog = new ContentDialog
+        {
+            Title = "Sélectionner les fichiers du torrent",
+            Content = content,
+            PrimaryButtonText = "Ajouter la sélection",
+            CloseButtonText = "Annuler",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = Content.XamlRoot,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return new TorrentFileSelectionResult(false, null);
+
+        var selectedFiles = selectionItems.Where(item => item.IsSelected).ToList();
+        if (selectedFiles.Count == 0)
+        {
+            await ShowMessageAsync("Aucun fichier sélectionné", "Sélectionnez au moins un fichier à télécharger.");
+            return new TorrentFileSelectionResult(false, null);
+        }
+
+        var indices = selectedFiles.Count == selectionItems.Count
+            ? null
+            : string.Join(',', selectedFiles.Select(item => item.Index));
+        return new TorrentFileSelectionResult(true, indices);
+    }
+
+    private sealed record TorrentFileSelectionResult(bool Confirmed, string? SelectedIndices);
 
     private async void BrowseFolder_Click(object sender, RoutedEventArgs e)
     {

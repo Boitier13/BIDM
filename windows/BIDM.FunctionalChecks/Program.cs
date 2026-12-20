@@ -36,6 +36,7 @@ internal static class Program
             }
 
             TestDownloadOptions();
+            TestTorrentMetainfoReader();
             await TestSettingsRoundTripAsync();
             await TestRpcClientAsync();
             await TestBrowserPipeAsync();
@@ -120,6 +121,28 @@ internal static class Program
         Assert(torrentOptions["bt-max-peers"] == "1000", "BitTorrent peer limit is safely clamped");
         Assert(torrentOptions["seed-ratio"] == "2.5", "BitTorrent seed ratio uses invariant aria2 formatting");
         Assert(!new DownloadOptions { BitTorrentSeedRatio = double.NaN }.ToAria2Options().ContainsKey("seed-ratio"), "invalid BitTorrent ratios are omitted");
+        var selection = new DownloadOptions { SelectedTorrentFiles = "3,2,2" }.ToAria2Options();
+        Assert(selection["select-file"] == "2,3", "selected torrent file indices are de-duplicated and ordered");
+        var rejectedSelection = false;
+        try { _ = new DownloadOptions { SelectedTorrentFiles = "0,not-an-index" }.ToAria2Options(); }
+        catch (ArgumentException) { rejectedSelection = true; }
+        Assert(rejectedSelection, "invalid torrent file selections are rejected instead of silently downloading every file");
+    }
+
+    private static void TestTorrentMetainfoReader()
+    {
+        var encoded = BuildMultiFileTorrent([1, 2, 3], [4, 5], "http://tracker.invalid/announce");
+        var files = TorrentMetainfoReader.ReadMultiFileEntries(encoded);
+        Assert(files.Count == 2, "multi-file torrent metadata exposes both files");
+        Assert(files[0] == new TorrentFileDescriptor(1, "multi-root/first.bin", 3), "first torrent path and one-based aria2 index are parsed");
+        Assert(files[1] == new TorrentFileDescriptor(2, "multi-root/second.bin", 2), "second torrent path and one-based aria2 index are parsed");
+
+        var singleFile = Encoding.ASCII.GetBytes("d4:infod4:name6:single12:piece lengthi16384e6:pieces20:abcdefghijklmnopqrstee");
+        Assert(TorrentMetainfoReader.ReadMultiFileEntries(singleFile).Count == 0, "single-file torrents skip the selection UI");
+        var rejected = false;
+        try { _ = TorrentMetainfoReader.ReadMultiFileEntries(Encoding.ASCII.GetBytes("d4:infod5:filesld6:lengthi-1e4:pathl1:xeeeee")); }
+        catch (InvalidDataException) { rejected = true; }
+        Assert(rejected, "malformed multi-file torrent metadata is rejected before selection");
     }
 
     private static async Task TestSettingsRoundTripAsync()
@@ -426,6 +449,45 @@ internal static class Program
                 Assert(tracker.PeerOffers > 0, $"the local BitTorrent tracker supplied the independent seeder to the client; offers={tracker.PeerOffers}");
                 Assert((await File.ReadAllBytesAsync(peerItem!.TargetPath)).SequenceEqual(expected), "peer-to-peer torrent bytes match all advertised piece hashes");
                 await service.RemoveAsync(peerItem);
+            }
+
+            await using (var selectionTracker = new LocalBitTorrentTracker())
+            {
+                var firstBytes = new byte[] { 11, 12, 13 };
+                var selectedBytes = new byte[] { 21, 22, 23, 24 };
+                var multiTorrent = BuildMultiFileTorrent(firstBytes, selectedBytes, selectionTracker.Url);
+                var multiTorrentPath = Path.Combine(root, "multi-file.torrent");
+                await File.WriteAllBytesAsync(multiTorrentPath, multiTorrent);
+                var seedRoot = Path.Combine(root, "multi-file-seed", "multi-root");
+                Directory.CreateDirectory(seedRoot);
+                await File.WriteAllBytesAsync(Path.Combine(seedRoot, "first.bin"), firstBytes);
+                await File.WriteAllBytesAsync(Path.Combine(seedRoot, "second.bin"), selectedBytes);
+                var seedPort = ReserveTcpPort();
+                await using var multiSeeder = await LocalTorrentSeeder.StartAsync(
+                    aria2Path, multiTorrentPath, Path.GetDirectoryName(seedRoot)!, seedPort, selectionTracker);
+
+                var multiDownloadRoot = Path.Combine(downloadDirectory, "selected-torrent-files");
+                var existingGids = service.Items.Select(item => item.EngineId).Where(gid => gid is not null).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                await service.AddTorrentAsync(multiTorrent, "multi-file.torrent", multiDownloadRoot,
+                    new DownloadOptions { SelectedTorrentFiles = "2", BitTorrentMaxPeers = 20, BitTorrentSeedRatio = 1 }, startPaused: false);
+                var selectedPath = Path.Combine(multiDownloadRoot, "multi-root", "second.bin");
+                var unselectedPath = Path.Combine(multiDownloadRoot, "multi-root", "first.bin");
+                deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+                DownloadItem? selectedTorrent = null;
+                while (DateTime.UtcNow < deadline)
+                {
+                    await service.RefreshAsync();
+                    selectedTorrent = service.Items.FirstOrDefault(item => item.EngineId is not null && !existingGids.Contains(item.EngineId));
+                    if (selectedTorrent?.Status == "Erreur")
+                        throw new InvalidOperationException($"aria2 reported a selected-file torrent error: {selectedTorrent.ErrorMessage}");
+                    if (File.Exists(selectedPath)) break;
+                    await Task.Delay(150);
+                }
+                Assert(File.Exists(selectedPath), $"aria2 downloaded the selected second file from the torrent: {selectedPath}");
+                Assert((await File.ReadAllBytesAsync(selectedPath)).SequenceEqual(selectedBytes), "selected multi-file torrent payload matches its advertised piece data");
+                Assert(!File.Exists(unselectedPath), "unselected torrent files are not written to disk");
+                Assert(selectionTracker.PeerOffers > 0, "the selected-file torrent was retrieved from the controlled BitTorrent peer");
+                if (selectedTorrent is not null) await service.RemoveAsync(selectedTorrent);
             }
 
             var cancelUri = new Uri(new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/cancel.bin");
@@ -1209,6 +1271,38 @@ internal static class Program
         torrent.Write(Encoding.ASCII.GetBytes("4:info"));
         torrent.Write(info.ToArray());
         torrent.WriteByte((byte)'e');
+        return torrent.ToArray();
+    }
+
+    private static byte[] BuildMultiFileTorrent(byte[] firstFile, byte[] secondFile, string announceUrl)
+    {
+        const int pieceLength = 16 * 1024;
+        var allBytes = firstFile.Concat(secondFile).ToArray();
+        using var pieces = new MemoryStream();
+        for (var offset = 0; offset < allBytes.Length; offset += pieceLength)
+            pieces.Write(SHA1.HashData(allBytes.AsSpan(offset, Math.Min(pieceLength, allBytes.Length - offset))));
+
+        using var torrent = new MemoryStream();
+        void WriteAscii(string value) => torrent.Write(Encoding.ASCII.GetBytes(value));
+        void WriteFile(string name, byte[] content)
+        {
+            var nameBytes = Encoding.UTF8.GetBytes(name);
+            WriteAscii($"d6:lengthi{content.Length}e4:pathl{nameBytes.Length}:");
+            torrent.Write(nameBytes);
+            WriteAscii("ee");
+        }
+
+        var announceBytes = Encoding.UTF8.GetBytes(announceUrl);
+        WriteAscii($"d8:announce{announceBytes.Length}:");
+        torrent.Write(announceBytes);
+        WriteAscii("4:infod5:filesl");
+        WriteFile("first.bin", firstFile);
+        WriteFile("second.bin", secondFile);
+        WriteAscii("e8:name10:multi-root12:piece lengthi16384e6:pieces");
+        var pieceHashes = pieces.ToArray();
+        WriteAscii($"{pieceHashes.Length}:");
+        torrent.Write(pieceHashes);
+        WriteAscii("ee");
         return torrent.ToArray();
     }
 

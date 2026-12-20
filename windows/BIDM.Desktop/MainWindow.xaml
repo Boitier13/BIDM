@@ -14,6 +14,12 @@
             <Style TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource BDMFontFamily}" />
             </Style>
+            <DataTemplate x:Key="TorrentFileSelectionTemplate" x:DataType="local:TorrentFileSelectionItem">
+                <CheckBox Content="{x:Bind DisplayText}"
+                          IsChecked="{x:Bind IsSelected, Mode=TwoWay}"
+                          Padding="4,3"
+                          AutomationProperties.Name="{x:Bind DisplayText}" />
+            </DataTemplate>
         </Grid.Resources>
         <Grid.RowDefinitions>
             <RowDefinition Height="58" />
