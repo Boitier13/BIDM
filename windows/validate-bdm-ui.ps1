@@ -14,6 +14,13 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Windows.Forms
 
 [System.IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
+trap {
+    $failure = ($_ | Format-List * -Force | Out-String)
+    $failurePath = Join-Path $OutputDirectory 'uia-error.txt'
+    [System.IO.File]::WriteAllText($failurePath, $failure)
+    [Console]::Error.WriteLine("BDM UIA failure details: $failure")
+    exit 1
+}
 $process = Get-Process -Id $ProcessId -ErrorAction Stop
 $hwnd = [IntPtr]$process.MainWindowHandle
 if ($hwnd -eq [IntPtr]::Zero) { throw "BDM process $ProcessId has no main window handle." }
