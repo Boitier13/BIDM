@@ -160,9 +160,10 @@ jobs:
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
           }
           '@
-          $probeExe = Join-Path $probeOutput "BDM.WinUIProbe.exe"
-          $probe = Start-Process -FilePath $probeExe -WorkingDirectory $probeOutput -PassThru
+          $probeExe = Join-Path $probeOutput "BDM.exe"
+          $probe = $null
           try {
+            $probe = Start-Process -FilePath $probeExe -WorkingDirectory $probeOutput -PassThru
             $deadline = (Get-Date).AddSeconds(20)
             $visibleTitle = $null
             while ((Get-Date) -lt $deadline) {
@@ -196,9 +197,11 @@ jobs:
             throw
           }
           finally {
-            $probe.Refresh()
-            if (-not $probe.HasExited) { Stop-Process -Id $probe.Id -Force -ErrorAction SilentlyContinue }
-            $probe.Dispose()
+            if ($probe) {
+              $probe.Refresh()
+              if (-not $probe.HasExited) { Stop-Process -Id $probe.Id -Force -ErrorAction SilentlyContinue }
+              $probe.Dispose()
+            }
           }
 
       - name: Diagnose live WinUI startup in the hosted Windows session
