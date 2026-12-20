@@ -37,7 +37,7 @@ dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj 
 dotnet run --project windows/BIDM.Desktop/BIDM.Desktop.csproj -r win-x64
 ```
 
-Le workflow CI ne démarre pas WinUI. Une tentative de lancement automatique du paquet sur le runner Windows n’a pas obtenu d’acquittement du named pipe avant expiration; la cause (session sans bureau interactif ou problème d’initialisation de BDM) reste à déterminer. Pour tester le lancement et le transfert via l’application, exécuter depuis une session Windows interactive (le worker reste piloté par une API simulée, pas par Edge lui-même) :
+Le contrôle fonctionnel régulier ne démarre pas WinUI. Un diagnostic optionnel (workflow dispatch `live_desktop_smoke` ou commit contenant `[live-winui]`) démarre directement `BDM.exe`, puis exerce le relais navigateur simulé. Au run [50610839166](https://github.com/Boitier13/BIDM/actions/runs/50610839166), la compilation, le packaging et les contrôles fonctionnels réguliers ont réussi, mais le processus WinUI s’est terminé avant d’écrire le journal géré ou d’ouvrir le named pipe : code `0xC000027B` (`STATUS_STOWED_EXCEPTION`). Le diagnostic est toléré par le workflow et ne constitue donc pas une validation réussie; la cause reste à déterminer. Le prochain run collecte aussi les événements Windows pertinents. Pour tester le lancement et le transfert via l’application, exécuter depuis une session Windows interactive (le worker reste piloté par une API simulée, pas par Edge lui-même) :
 
 ```powershell
 dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release --runtime win-x64 -- `
