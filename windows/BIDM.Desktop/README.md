@@ -53,7 +53,7 @@ dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj 
 
 `BrowserMessageServer` démarre après l’initialisation de l’application; le named pipe versionné est limité à l’utilisateur Windows courant. `windows/BIDM.BrowserHost` implémente le framing Native Messaging et relaie les liens vers BDM. Les scripts `windows/package-bdm.ps1`, `Install-BDM-BrowserHost.ps1` et `Uninstall-BDM-BrowserHost.ps1` produisent et enregistrent une installation de développement par utilisateur.
 
-Les extensions Chrome/Edge nécessitent leurs vrais identifiants pour l’enregistrement Native Messaging. Firefox utilise l’identifiant de module déclaré dans l’extension, mais il n’y a pas encore d’extension XPI signée. Le transfert HTTP du paquet est intégré au CI; les autres protocoles nécessitent encore des tests de transfert dédiés avec les services/peers correspondants.
+Les extensions Chrome/Edge nécessitent leurs vrais identifiants pour l’enregistrement Native Messaging. Firefox utilise l’identifiant de module déclaré dans l’extension, mais il n’y a pas encore d’extension XPI signée. Le CI couvre des transferts HTTP, FTP, Metalink et torrent par web seed; les connexions SFTP et le trafic BitTorrent pair-à-pair restent sans test de transfert dédié.
 
 Exemple de publication après avoir fourni un build aria2 x64 vérifié :
 
