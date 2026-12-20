@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,9 @@ let edge;
 let edgeError = '';
 let devToolsPort;
 const extensionUrl = 'https://example.invalid/real-edge-native-message.bin';
+const testExtensionKey = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwygUuWbSsqN/dgkQokvCiD/KjTHjt760u5A8+kykRJ0VmQZNK5vde8xLoHXIlMnoxnnPnZ6mbqt9wTvROyYl9Z+XnIpbHD2yLXi67ONKT7WOByHA0YUHQ9/urTka7scfhfN/AViv6Z/zbHlk6cIT+o6kwQlE7ntpy/kNjp57l6ffS/2hXuRm+sanQFnQC9PiBIZMhRvzXRiXET626v5Cp7yYzSqjfBksOaSakXC/yUzninEJZzJ0GRXjJHayy1/vPCwre+GKa+ckt2IKe3K9sLzlmiehJi9w7JNTawcAX0HGccyPHhdhxsRJCf64kUwshlxUguXsdiWgG4vLZQlrPQIDAQAB';
+const testExtensionId = [...createHash('sha256').update(Buffer.from(testExtensionKey, 'base64')).digest().subarray(0, 16)]
+  .map(byte => String.fromCharCode(97 + (byte >> 4), 97 + (byte & 15))).join('');
 
 function registry(...args) {
   const result = spawnSync('reg.exe', args, { encoding: 'utf8' });
@@ -57,7 +61,7 @@ try {
   await cp(extensionPath, runtimeExtensionPath, { recursive: true });
   const runtimeManifestPath = path.join(runtimeExtensionPath, 'manifest.json');
   const runtimeManifest = JSON.parse(await readFile(runtimeManifestPath, 'utf8'));
-  runtimeManifest.key = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwygUuWbSsqN/dgkQokvCiD/KjTHjt760u5A8+kykRJ0VmQZNK5vde8xLoHXIlMnoxnnPnZ6mbqt9wTvROyYl9Z+XnIpbHD2yLXi67ONKT7WOByHA0YUHQ9/urTka7scfhfN/AViv6Z/zbHlk6cIT+o6kwQlE7ntpy/kNjp57l6ffS/2hXuRm+sanQFnQC9PiBIZMhRvzXRiXET626v5Cp7yYzSqjfBksOaSakXC/yUzninEJZzJ0GRXjJHayy1/vPCwre+GKa+ckt2IKe3K9sLzlmiehJi9w7JNTawcAX0HGccyPHhdhxsRJCf64kUwshlxUguXsdiWgG4vLZQlrPQIDAQAB';
+  runtimeManifest.key = testExtensionKey;
   await writeFile(runtimeManifestPath, JSON.stringify(runtimeManifest, null, 2), 'utf8');
 
   edge = spawn(edgePath, [
@@ -86,9 +90,10 @@ try {
 
   let worker = await waitFor(async () => {
     const targets = await getTargets();
-    return targets.find(target => target.type === 'service_worker' && target.url.startsWith('chrome-extension://') && target.url.endsWith('/background.js'));
+    return targets.find(target => target.type === 'service_worker' && target.url === `chrome-extension://${testExtensionId}/background.js`);
   }, 30000, 'The unpacked Edge extension service worker did not start.');
-  const extensionId = new URL(worker.url).hostname;
+  const extensionId = testExtensionId;
+  assert.equal(new URL(worker.url).hostname, extensionId, 'Edge loaded the isolated BDM extension copy.');
   assert.match(extensionId, /^[a-p]{32}$/, `Edge reported an extension ID: ${extensionId}`);
 
   const manifest = {
@@ -128,7 +133,7 @@ try {
   }, 30000, 'Edge did not republish its DevTools port after the Native Messaging host was registered.');
   worker = await waitFor(async () => {
     const targets = await getTargets();
-    return targets.find(target => target.type === 'service_worker' && target.url.startsWith('chrome-extension://') && target.url.endsWith('/background.js'));
+    return targets.find(target => target.type === 'service_worker' && target.url === `chrome-extension://${testExtensionId}/background.js`);
   }, 30000, 'The Edge extension service worker did not restart after Native Messaging host registration.');
   assert.equal(new URL(worker.url).hostname, extensionId, 'Edge kept the same extension ID after the restart.');
 
