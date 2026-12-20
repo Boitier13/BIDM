@@ -5,6 +5,7 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Windows.Graphics;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -43,6 +44,11 @@ public sealed partial class MainWindow : Window
         {
             App.WriteStartupDiagnostic($"MainWindow.xaml failed: {exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}");
             throw;
+        }
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
+        {
+            try { SystemBackdrop = new MicaBackdrop(); }
+            catch (Exception exception) { App.WriteStartupDiagnostic($"Mica backdrop unavailable; continuing without it: {exception}"); }
         }
         var hwnd = WindowNative.GetWindowHandle(this);
         var appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(hwnd));

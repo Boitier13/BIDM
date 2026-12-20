@@ -8,9 +8,6 @@
     mc:Ignorable="d"
     Title="BDM — Boitier Download Manager">
 
-    <Window.SystemBackdrop>
-        <MicaBackdrop />
-    </Window.SystemBackdrop>
 
     <Grid RequestedTheme="Dark" Background="#FF07182D" Loaded="RootGrid_Loaded">
         <Grid.Resources>
