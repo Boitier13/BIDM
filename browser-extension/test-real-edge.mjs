@@ -62,16 +62,61 @@ async function readExtensionSettings() {
   }
 }
 
-async function waitForWorker(message, extensionId = null) {
+async function openDebuggingConnection() {
+  const response = await fetch(`http://127.0.0.1:${devToolsPort}/json/version`);
+  if (!response.ok) throw new Error(`DevTools version endpoint returned HTTP ${response.status}.`);
+  const version = await response.json();
+  const socket = new WebSocket(version.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', reject, { once: true });
+  });
+  let nextId = 1;
+  const pending = new Map();
+  socket.addEventListener('message', event => {
+    const responseMessage = JSON.parse(event.data.toString());
+    if (!responseMessage.id || !pending.has(responseMessage.id)) return;
+    const { resolve, reject } = pending.get(responseMessage.id);
+    pending.delete(responseMessage.id);
+    if (responseMessage.error) reject(new Error(responseMessage.error.message));
+    else resolve(responseMessage.result);
+  });
+  const command = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    const { sessionId, ...commandParams } = params;
+    pending.set(id, { resolve, reject });
+    socket.send(JSON.stringify({ id, method, params: commandParams, ...(sessionId ? { sessionId } : {}) }));
+  });
+  return { socket, command };
+}
+
+async function findBdmWorker(command, expectedExtensionId = null) {
+  const targets = await getTargets();
+  const workers = targets.filter(target => target.type === 'service_worker' &&
+    target.url.endsWith('/background.js') &&
+    (!expectedExtensionId || new URL(target.url).hostname === expectedExtensionId));
+  for (const worker of workers) {
+    try {
+      const attached = await command('Target.attachToTarget', { targetId: worker.id, flatten: true });
+      const sessionId = attached.sessionId;
+      const sessionCommand = (method, params = {}) => command(method, { ...params, sessionId });
+      await sessionCommand('Runtime.runIfWaitingForDebugger');
+      await sessionCommand('Runtime.enable');
+      const result = await sessionCommand('Runtime.evaluate', {
+        expression: 'JSON.stringify({name:chrome.runtime.getManifest().name, id:chrome.runtime.id})',
+        returnByValue: true,
+      });
+      const identity = JSON.parse(result.result?.value ?? '{}');
+      if (identity.name === 'BDM — Boitier Download Manager' && identity.id === new URL(worker.url).hostname)
+        return { worker, sessionId };
+    } catch { }
+  }
+  return null;
+}
+
+async function waitForBdmWorker(message, command, extensionId = null) {
   try {
-    return await waitFor(async () => {
-      const targets = await getTargets();
-      const workers = targets.filter(target => target.type === 'service_worker' &&
-        target.url.endsWith('/background.js') &&
-        (!extensionId || new URL(target.url).hostname === extensionId));
-      if (workers.length > 1) throw new Error(`Multiple matching extension workers were found: ${workers.map(worker => worker.url).join(', ')}`);
-      return workers[0];
-    }, 30000, message);
+    return await waitFor(() => findBdmWorker(command, extensionId), 30000, message);
   } catch (error) {
     const targets = await getTargets().catch(targetError => [{ error: targetError.message }]);
     const settings = await readExtensionSettings();
@@ -118,9 +163,11 @@ try {
   }, 30000, 'Edge did not publish its DevTools port.');
   devToolsPort = activePort;
 
-  let worker = await waitForWorker(`The unpacked ${browserKind} extension service worker did not start.`);
-  const extensionId = new URL(worker.url).hostname;
-  assert.match(extensionId, /^[a-p]{32}$/, `${browserKind} reported a valid extension ID: ${extensionId}`);
+  const firstDebugging = await openDebuggingConnection();
+  const firstWorker = await waitForBdmWorker(`The unpacked ${browserKind} BDM extension service worker did not start.`, firstDebugging.command);
+  const extensionId = new URL(firstWorker.worker.url).hostname;
+  assert.match(extensionId, /^[a-p]{32}$/, `${browserKind} reported a valid BDM extension ID: ${extensionId}`);
+  firstDebugging.socket.close();
 
   const manifest = {
     name: 'com.boitier.bdm',
@@ -158,38 +205,11 @@ try {
     const port = Number(text.split(/\r?\n/, 1)[0]);
     return Number.isInteger(port) && port > 0 ? port : null;
   }, 30000, 'Edge did not republish its DevTools port after the Native Messaging host was registered.');
-  worker = await waitForWorker(`The ${browserKind} extension service worker did not restart after Native Messaging host registration.`, extensionId);
-
-  const versionResponse = await fetch(`http://127.0.0.1:${devToolsPort}/json/version`);
-  if (!versionResponse.ok) throw new Error(`DevTools version endpoint returned HTTP ${versionResponse.status}.`);
-  const browserVersion = await versionResponse.json();
-  const socket = new WebSocket(browserVersion.webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true });
-    socket.addEventListener('error', reject, { once: true });
-  });
-  let nextId = 1;
-  const pending = new Map();
-  socket.addEventListener('message', event => {
-    const response = JSON.parse(event.data.toString());
-    if (!response.id || !pending.has(response.id)) return;
-    const { resolve, reject } = pending.get(response.id);
-    pending.delete(response.id);
-    if (response.error) reject(new Error(response.error.message));
-    else resolve(response.result);
-  });
-  const command = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = nextId++;
-    const { sessionId, ...commandParams } = params;
-    pending.set(id, { resolve, reject });
-    socket.send(JSON.stringify({ id, method, params: commandParams, ...(sessionId ? { sessionId } : {}) }));
-  });
-
-  const attached = await command('Target.attachToTarget', { targetId: worker.id, flatten: true });
-  const sessionId = attached.sessionId;
-  const sessionCommand = (method, params = {}) => command(method, { ...params, sessionId });
-  await sessionCommand('Runtime.runIfWaitingForDebugger');
-  await sessionCommand('Runtime.enable');
+  const debugging = await openDebuggingConnection();
+  const restartedWorker = await waitForBdmWorker(`The ${browserKind} BDM extension service worker did not restart after Native Messaging host registration.`, debugging.command, extensionId);
+  const worker = restartedWorker.worker;
+  const sessionId = restartedWorker.sessionId;
+  const sessionCommand = (method, params = {}) => debugging.command(method, { ...params, sessionId });
   let extensionRuntimeState = 'not evaluated';
   try {
     await waitFor(async () => {
@@ -221,7 +241,7 @@ try {
   const response = JSON.parse(evaluation.result.value);
   assert.equal(response?.type, 'accepted', response?.message ?? 'Edge extension did not receive a successful native-host reply.');
   assert.equal(response?.accepted, true);
-  socket.close();
+  debugging.socket.close();
   console.log(JSON.stringify({ ok: true, browser: browserKind === 'chrome' ? 'Google Chrome' : 'Microsoft Edge', extensionId, message: response.message }));
 } catch (error) {
   console.error(`${error.stack ?? error}${edgeError ? `\nEdge stderr tail: ${edgeError}` : ''}`);
