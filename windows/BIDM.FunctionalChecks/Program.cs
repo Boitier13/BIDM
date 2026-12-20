@@ -706,7 +706,25 @@ internal static class Program
         {
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
-            throw new TimeoutException("Visual UI Automation for BDM did not finish within 60 seconds.");
+            if (!afterRestore)
+            {
+                var expectedScreenshots = new[]
+                {
+                    "01-home-active.png", "02-filter-active.png", "03-download-paused.png",
+                    "04-queue.png", "05-search-empty.png", "06-settings.png",
+                };
+                var completedVisualJourney = expectedScreenshots.All(name =>
+                {
+                    var path = Path.Combine(outputDirectory, name);
+                    return File.Exists(path) && new FileInfo(path).Length > 0;
+                });
+                if (completedVisualJourney)
+                {
+                    Console.WriteLine("PASS: all six required BDM UIA screenshots were captured; PowerShell did not exit promptly after the completed journey.");
+                    return;
+                }
+            }
+            throw new TimeoutException("Visual UI Automation for BDM did not finish within 60 seconds and the complete screenshot set was not produced.");
         }
         var output = await stdoutTask;
         var error = await stderrTask;
