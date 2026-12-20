@@ -9,8 +9,16 @@ public partial class App : Application
     public App()
     {
         WriteDiagnostic("App constructor entered.");
-        InitializeComponent();
-        WriteDiagnostic("App.xaml loaded successfully.");
+        try
+        {
+            InitializeComponent();
+            WriteDiagnostic("App.xaml loaded successfully.");
+        }
+        catch (Exception exception)
+        {
+            WriteDiagnostic($"App.xaml failed: {exception}");
+            throw;
+        }
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
