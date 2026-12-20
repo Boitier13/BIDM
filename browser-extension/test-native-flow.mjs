@@ -3,8 +3,9 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 
-const [backgroundPath, nativeHostPath, desktopPath, downloadUrl] = process.argv.slice(2);
+const [backgroundPath, nativeHostPath, desktopPath, downloadUrl, apiNamespace = 'chrome'] = process.argv.slice(2);
 assert.ok(backgroundPath && nativeHostPath && desktopPath && downloadUrl, 'Expected background script, native host, desktop app and test URL.');
+assert.ok(['chrome', 'browser'].includes(apiNamespace), `Unsupported WebExtension API namespace: ${apiNamespace}`);
 
 class EventHook {
   listeners = [];
@@ -74,8 +75,8 @@ const api = {
 api.runtime.onMessage.addListener = listener => { messageListener = listener; };
 
 const context = {
-  browser: null,
-  chrome: api,
+  browser: apiNamespace === 'browser' ? api : null,
+  chrome: apiNamespace === 'chrome' ? api : null,
   setTimeout,
   clearTimeout,
   URL,

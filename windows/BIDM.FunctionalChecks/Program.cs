@@ -51,25 +51,40 @@ internal static class Program
             var desktopPath = ReadArgument(args, "--desktop-path");
             var browserHostPath = ReadArgument(args, "--browser-host-path");
             var extensionBackgroundPath = ReadArgument(args, "--edge-background-path");
+            var chromeBackgroundPath = ReadArgument(args, "--chrome-background-path");
+            var firefoxBackgroundPath = ReadArgument(args, "--firefox-background-path");
             var extensionHarnessPath = ReadArgument(args, "--extension-harness-path");
             var edgeBrowserPath = ReadArgument(args, "--edge-browser-path");
             var edgeExtensionPath = ReadArgument(args, "--edge-extension-path");
+            var chromeBrowserPath = ReadArgument(args, "--chrome-browser-path");
+            var chromeExtensionPath = ReadArgument(args, "--chrome-extension-path");
             var realEdgeHarnessPath = ReadArgument(args, "--real-edge-harness-path");
             var uiAutomationScript = ReadArgument(args, "--ui-automation-script");
             var uiArtifactDirectory = ReadArgument(args, "--ui-artifact-directory");
             if (!string.IsNullOrWhiteSpace(desktopPath) && !string.IsNullOrWhiteSpace(browserHostPath) &&
-                !string.IsNullOrWhiteSpace(extensionBackgroundPath) && !string.IsNullOrWhiteSpace(extensionHarnessPath))
+                !string.IsNullOrWhiteSpace(extensionBackgroundPath) && !string.IsNullOrWhiteSpace(chromeBackgroundPath) &&
+                !string.IsNullOrWhiteSpace(firefoxBackgroundPath) && !string.IsNullOrWhiteSpace(extensionHarnessPath))
             {
                 if (args.Contains("--test-live-desktop", StringComparer.OrdinalIgnoreCase))
                     await TestPublishedBrowserFlowAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
                 else
-                    await TestPackagedBrowserBridgeAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
+                {
+                    await TestPackagedBrowserBridgeAsync("Edge", "chrome", desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
+                    await TestPackagedBrowserBridgeAsync("Chrome", "chrome", desktopPath, browserHostPath, chromeBackgroundPath, extensionHarnessPath);
+                    await TestPackagedBrowserBridgeAsync("Firefox", "browser", desktopPath, browserHostPath, firefoxBackgroundPath, extensionHarnessPath);
+                }
 
                 if (!string.IsNullOrWhiteSpace(edgeBrowserPath) && !string.IsNullOrWhiteSpace(edgeExtensionPath) && !string.IsNullOrWhiteSpace(realEdgeHarnessPath))
-                    await TestRealEdgeBrowserFlowAsync(edgeBrowserPath, edgeExtensionPath, browserHostPath, realEdgeHarnessPath, desktopPath,
+                    await TestRealBrowserFlowAsync("Microsoft Edge", "edge", edgeBrowserPath, edgeExtensionPath, browserHostPath, realEdgeHarnessPath, desktopPath,
                         uiAutomationScript, uiArtifactDirectory);
                 else
                     Console.WriteLine("Real Microsoft Edge/native-messaging check skipped (Edge paths were not supplied).");
+
+                if (!string.IsNullOrWhiteSpace(chromeBrowserPath) && !string.IsNullOrWhiteSpace(chromeExtensionPath) && !string.IsNullOrWhiteSpace(realEdgeHarnessPath))
+                    await TestRealBrowserFlowAsync("Google Chrome", "chrome", chromeBrowserPath, chromeExtensionPath, browserHostPath, realEdgeHarnessPath, desktopPath,
+                        uiAutomationScript: null, uiArtifactDirectory: uiArtifactDirectory);
+                else
+                    Console.WriteLine("Real Google Chrome/native-messaging check skipped (Chrome paths were not supplied).");
             }
             else
                 Console.WriteLine("Packaged browser bridge check skipped (package paths not supplied).");
@@ -443,7 +458,7 @@ internal static class Program
         }
     }
 
-    private static async Task TestPackagedBrowserBridgeAsync(string desktopPath, string browserHostPath, string extensionBackgroundPath, string extensionHarnessPath)
+    private static async Task TestPackagedBrowserBridgeAsync(string browserName, string apiNamespace, string desktopPath, string browserHostPath, string extensionBackgroundPath, string extensionHarnessPath)
     {
         desktopPath = Path.GetFullPath(desktopPath);
         browserHostPath = Path.GetFullPath(browserHostPath);
@@ -451,7 +466,7 @@ internal static class Program
         extensionHarnessPath = Path.GetFullPath(extensionHarnessPath);
         Assert(File.Exists(desktopPath), $"published WinUI app exists: {desktopPath}");
         Assert(File.Exists(browserHostPath), $"published Native Messaging host exists: {browserHostPath}");
-        Assert(File.Exists(extensionBackgroundPath), $"packaged Edge extension worker exists: {extensionBackgroundPath}");
+        Assert(File.Exists(extensionBackgroundPath), $"packaged {browserName} extension worker exists: {extensionBackgroundPath}");
         Assert(File.Exists(extensionHarnessPath), $"extension/native-host integration harness exists: {extensionHarnessPath}");
 
         string? receivedUrl = null;
@@ -486,7 +501,8 @@ internal static class Program
             startInfo.ArgumentList.Add(browserHostPath);
             startInfo.ArgumentList.Add(placeholderAppPath);
             startInfo.ArgumentList.Add("https://example.invalid/bdm-bridge-check.bin");
-            node = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the browser bridge integration harness.");
+            startInfo.ArgumentList.Add(apiNamespace);
+            node = Process.Start(startInfo) ?? throw new InvalidOperationException($"Could not start the {browserName} browser bridge integration harness.");
             var stdoutTask = node.StandardOutput.ReadToEndAsync();
             var stderrTask = node.StandardError.ReadToEndAsync();
             try { await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
@@ -494,7 +510,7 @@ internal static class Program
             {
                 try { node.Kill(entireProcessTree: true); }
                 catch (InvalidOperationException) { }
-                throw new TimeoutException("The packaged Edge extension/native messaging bridge timed out.");
+                throw new TimeoutException($"The packaged {browserName} extension/native messaging bridge timed out.");
             }
             var output = await stdoutTask;
             var errorOutput = await stderrTask;
@@ -502,7 +518,7 @@ internal static class Program
             using (var result = JsonDocument.Parse(output))
                 Assert(result.RootElement.GetProperty("ok").GetBoolean(), "extension request reached the BDM named pipe");
             Assert(receivedUrl == "https://example.invalid/bdm-bridge-check.bin", "the original URL arrives unchanged at the BDM bridge");
-            Console.WriteLine("Packaged Edge extension worker → Native Messaging host → BDM named-pipe request/acknowledgment passed.");
+            Console.WriteLine($"Packaged {browserName} extension ({apiNamespace} API) → Native Messaging host → BDM named-pipe request/acknowledgment passed.");
         }
         finally
         {
@@ -518,7 +534,7 @@ internal static class Program
         }
     }
 
-    private static async Task TestRealEdgeBrowserFlowAsync(string edgeBrowserPath, string edgeExtensionPath, string browserHostPath, string harnessPath, string desktopPath,
+    private static async Task TestRealBrowserFlowAsync(string browserName, string browserKind, string edgeBrowserPath, string edgeExtensionPath, string browserHostPath, string harnessPath, string desktopPath,
         string? uiAutomationScript, string? uiArtifactDirectory)
     {
         edgeBrowserPath = Path.GetFullPath(edgeBrowserPath);
@@ -526,13 +542,13 @@ internal static class Program
         browserHostPath = Path.GetFullPath(browserHostPath);
         harnessPath = Path.GetFullPath(harnessPath);
         desktopPath = Path.GetFullPath(desktopPath);
-        Assert(File.Exists(edgeBrowserPath), $"Microsoft Edge executable exists: {edgeBrowserPath}");
-        Assert(Directory.Exists(edgeExtensionPath), $"Published Edge extension directory exists: {edgeExtensionPath}");
+        Assert(File.Exists(edgeBrowserPath), $"{browserName} executable exists: {edgeBrowserPath}");
+        Assert(Directory.Exists(edgeExtensionPath), $"Published {browserName} extension directory exists: {edgeExtensionPath}");
         Assert(File.Exists(browserHostPath), $"Published Native Messaging host exists: {browserHostPath}");
-        Assert(File.Exists(harnessPath), $"Real Edge integration harness exists: {harnessPath}");
-        Assert(File.Exists(desktopPath), $"Published WinUI app exists for real Edge end-to-end flow: {desktopPath}");
+        Assert(File.Exists(harnessPath), $"Real {browserName} integration harness exists: {harnessPath}");
+        Assert(File.Exists(desktopPath), $"Published WinUI app exists for real {browserName} end-to-end flow: {desktopPath}");
 
-        var root = Path.Combine(Path.GetTempPath(), "BDM.RealEdgeLiveFlow", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Path.GetTempPath(), $"BDM.Real{browserKind}LiveFlow", Guid.NewGuid().ToString("N"));
         var profile = Path.Combine(root, "profile");
         var downloads = Path.Combine(root, "downloads");
         var settingsPath = Path.Combine(profile, "BDM", "config", "settings.json");
@@ -562,13 +578,13 @@ internal static class Program
                 UseShellExecute = false,
             };
             desktopStartInfo.Environment["BDM_PROFILE_ROOT"] = profile;
-            desktopProcess = Process.Start(desktopStartInfo) ?? throw new InvalidOperationException("Could not start BDM for the real Edge end-to-end flow.");
+            desktopProcess = Process.Start(desktopStartInfo) ?? throw new InvalidOperationException($"Could not start BDM for the real {browserName} end-to-end flow.");
             var startupLogPath = Path.Combine(profile, "BDM", "logs", "desktop-startup.log");
             var windowTitle = await WaitForVisibleMainWindowAsync(desktopProcess, startupLogPath, TimeSpan.FromSeconds(30));
-            Assert(windowTitle.Contains("BDM", StringComparison.OrdinalIgnoreCase), $"real BDM window is visible before launching Edge; title='{windowTitle}'");
+            Assert(windowTitle.Contains("BDM", StringComparison.OrdinalIgnoreCase), $"real BDM window is visible before launching {browserName}; title='{windowTitle}'");
             await WaitForBrowserPipeReadyAsync(TimeSpan.FromSeconds(30));
 
-            Console.WriteLine($"Real Edge E2E: visible BDM window '{windowTitle}', configured download folder '{downloads}', source '{httpServer.Url}'.");
+            Console.WriteLine($"Real {browserName} E2E: visible BDM window '{windowTitle}', configured download folder '{downloads}', source '{httpServer.Url}'.");
             Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
             var startInfo = new ProcessStartInfo
             {
@@ -582,10 +598,11 @@ internal static class Program
             startInfo.ArgumentList.Add(edgeBrowserPath);
             startInfo.ArgumentList.Add(edgeExtensionPath);
             startInfo.ArgumentList.Add(browserHostPath);
-            startInfo.ArgumentList.Add(Path.Combine(root, "edge-profile"));
+            startInfo.ArgumentList.Add(Path.Combine(root, $"{browserKind}-profile"));
             startInfo.ArgumentList.Add(manifest);
             startInfo.ArgumentList.Add(httpServer.Url);
-            node = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the real Edge end-to-end harness.");
+            startInfo.ArgumentList.Add(browserKind);
+            node = Process.Start(startInfo) ?? throw new InvalidOperationException($"Could not start the real {browserName} end-to-end harness.");
             var stdoutTask = node.StandardOutput.ReadToEndAsync();
             var stderrTask = node.StandardError.ReadToEndAsync();
             try { await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(120)); }
@@ -593,16 +610,16 @@ internal static class Program
             {
                 try { node.Kill(entireProcessTree: true); }
                 catch (InvalidOperationException) { }
-                throw new TimeoutException("The real Edge → Native Messaging host → live BDM flow timed out.");
+                throw new TimeoutException($"The real {browserName} → Native Messaging host → live BDM flow timed out.");
             }
 
             var output = await stdoutTask;
             var errorOutput = await stderrTask;
-            Assert(node.ExitCode == 0, $"real Edge submitted the request to live BDM: {errorOutput} {output}");
+            Assert(node.ExitCode == 0, $"real {browserName} submitted the request to live BDM: {errorOutput} {output}");
             using (var result = JsonDocument.Parse(output))
             {
-                Assert(result.RootElement.GetProperty("ok").GetBoolean(), "real Edge received an accepted response from live BDM");
-                Console.WriteLine($"Real Edge response: {result.RootElement.GetProperty("message").GetString()}");
+                Assert(result.RootElement.GetProperty("ok").GetBoolean(), $"real {browserName} received an accepted response from live BDM");
+                Console.WriteLine($"Real {browserName} response: {result.RootElement.GetProperty("message").GetString()}");
             }
 
             var downloadName = Path.GetFileName(new Uri(httpServer.Url).AbsolutePath);
@@ -621,8 +638,8 @@ internal static class Program
             var aria2SessionPath = Path.Combine(profile, "BDM", "session", "aria2.session");
             Assert(File.Exists(aria2SessionPath), $"BDM saved an aria2 session before exiting: {aria2SessionPath}");
             var savedSession = await File.ReadAllTextAsync(aria2SessionPath);
-            Assert(savedSession.Contains(httpServer.Url, StringComparison.Ordinal), "the active Edge-submitted URL is present in the saved aria2 session");
-            Console.WriteLine("PASS: closing BDM saved the in-progress Edge download for session restoration.");
+            Assert(savedSession.Contains(httpServer.Url, StringComparison.Ordinal), $"the active {browserName}-submitted URL is present in the saved aria2 session");
+            Console.WriteLine($"PASS: closing BDM saved the in-progress {browserName} download for session restoration.");
 
             var restoredStartInfo = new ProcessStartInfo
             {
@@ -648,7 +665,7 @@ internal static class Program
                 await Task.Delay(100);
             }
             Assert(File.Exists(downloadedPath) && new FileInfo(downloadedPath).Length == content.Length,
-                $"aria2 resumed the in-progress Edge transfer after BDM restart into the configured folder: {downloadedPath}; desktop log: {(File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "missing")}");
+                $"aria2 resumed the in-progress {browserName} transfer after BDM restart into the configured folder: {downloadedPath}; desktop log: {(File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "missing")}");
             var verifiedBytes = false;
             var verifyDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
             while (DateTime.UtcNow < verifyDeadline)
@@ -664,8 +681,8 @@ internal static class Program
                 catch (IOException) { }
                 await Task.Delay(100);
             }
-            Assert(verifiedBytes, "resumed real Edge → live BDM transfer bytes match the HTTP source exactly after aria2 releases the destination file");
-            Console.WriteLine("PASS: real Edge → live BDM transfer survived a clean BDM restart; configured folder and exact file content verified.");
+            Assert(verifiedBytes, $"resumed real {browserName} → live BDM transfer bytes match the HTTP source exactly after aria2 releases the destination file");
+            Console.WriteLine($"PASS: real {browserName} → live BDM transfer survived a clean BDM restart; configured folder and exact file content verified.");
         }
         finally
         {

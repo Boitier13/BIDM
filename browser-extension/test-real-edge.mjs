@@ -6,11 +6,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const [edgePath, extensionPath, nativeHostPath, profilePath, nativeManifestPath, downloadUrl] = process.argv.slice(2);
-assert.equal(process.platform, 'win32', 'The real Edge/native-messaging test runs on Windows.');
-assert.ok(edgePath && extensionPath && nativeHostPath && profilePath && nativeManifestPath && downloadUrl, 'Expected Edge, extension, native host, profile, manifest and download URL.');
+const [edgePath, extensionPath, nativeHostPath, profilePath, nativeManifestPath, downloadUrl, browserKind = 'edge'] = process.argv.slice(2);
+assert.equal(process.platform, 'win32', 'The real Chromium/native-messaging test runs on Windows.');
+assert.ok(edgePath && extensionPath && nativeHostPath && profilePath && nativeManifestPath && downloadUrl, 'Expected browser, extension, native host, profile, manifest and download URL.');
+assert.ok(['edge', 'chrome'].includes(browserKind), `Unsupported Chromium target: ${browserKind}`);
 
-const registryKey = 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.boitier.bdm';
+const registryKey = browserKind === 'chrome'
+  ? 'HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\com.boitier.bdm'
+  : 'HKCU\\Software\\Microsoft\\Edge\\NativeMessagingHosts\\com.boitier.bdm';
 const originalQuery = spawnSync('reg.exe', ['query', registryKey, '/ve'], { encoding: 'utf8' });
 const originalMatch = originalQuery.status === 0 ? originalQuery.stdout.match(/\(Default\)\s+REG_SZ\s+(.+)/i) : null;
 const originalManifest = originalMatch?.[1]?.trim() ?? null;
@@ -98,7 +101,7 @@ try {
 
   const manifest = {
     name: 'com.boitier.bdm',
-    description: 'BDM real Edge integration test host',
+    description: `BDM real ${browserKind} integration test host`,
     path: path.resolve(nativeHostPath),
     type: 'stdio',
     allowed_origins: [`chrome-extension://${extensionId}/`],
@@ -199,7 +202,7 @@ try {
   assert.equal(response?.type, 'accepted', response?.message ?? 'Edge extension did not receive a successful native-host reply.');
   assert.equal(response?.accepted, true);
   socket.close();
-  console.log(JSON.stringify({ ok: true, browser: 'Microsoft Edge', extensionId, message: response.message }));
+  console.log(JSON.stringify({ ok: true, browser: browserKind === 'chrome' ? 'Google Chrome' : 'Microsoft Edge', extensionId, message: response.message }));
 } catch (error) {
   console.error(`${error.stack ?? error}${edgeError ? `\nEdge stderr tail: ${edgeError}` : ''}`);
   process.exitCode = 1;
