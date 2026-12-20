@@ -23,7 +23,7 @@ Avec le SDK .NET 8 et une machine Windows 10/11 x64 :
 .\windows\verify-bidm.ps1 -Configuration Release
 ```
 
-Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités du runtime aria2, crée le paquet, puis lance les contrôles fonctionnels. Le contrôle aria2 réel télécharge un fichier depuis un serveur HTTP local et vérifie progression, pause/reprise, suppression d’un transfert en pause et effacement de l’historique. Le smoke test du paquet vérifie le transfert jusqu’à la fin et la concordance des octets, après passage par le worker Edge et l’hôte Native Messaging. L’API navigateur y est simulée : aucun navigateur Edge/Chrome n’est lancé.
+Le workflow `.github/workflows/windows-bdm.yml` exécute la compilation, vérifie les extensions et les capacités du runtime aria2, crée le paquet, puis lance les contrôles fonctionnels. Le contrôle aria2 réel télécharge un fichier depuis un serveur HTTP local et vérifie progression, pause/reprise, suppression d’un transfert en pause et effacement de l’historique. Un autre contrôle exerce le worker Edge et l’hôte Native Messaging jusqu’au named pipe BDM, avec un répondant de test. L’API navigateur y est simulée : aucun navigateur Edge/Chrome n’est lancé et ce contrôle ne démarre pas la fenêtre WinUI.
 
 Pour lancer seulement les contrôles cœur et aria2 avec un runtime local :
 
@@ -37,7 +37,7 @@ dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj 
 dotnet run --project windows/BIDM.Desktop/BIDM.Desktop.csproj -r win-x64
 ```
 
-Le workflow CI ne démarre pas WinUI : les runners hébergés ne fournissent pas ici de session de bureau interactive. Pour tenter le vrai lancement et le transfert via l’application, exécuter depuis une session Windows interactive (le worker reste piloté par une API simulée, pas par Edge lui-même) :
+Le workflow CI ne démarre pas WinUI. Une tentative de lancement automatique du paquet sur le runner Windows n’a pas obtenu d’acquittement du named pipe avant expiration; la cause (session sans bureau interactif ou problème d’initialisation de BDM) reste à déterminer. Pour tester le lancement et le transfert via l’application, exécuter depuis une session Windows interactive (le worker reste piloté par une API simulée, pas par Edge lui-même) :
 
 ```powershell
 dotnet run --project windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj --configuration Release --runtime win-x64 -- `
