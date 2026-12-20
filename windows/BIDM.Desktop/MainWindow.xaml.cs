@@ -343,9 +343,16 @@ public sealed partial class MainWindow : Window
 
         _settingsLoading = false;
         RefreshList();
-        var warnings = new[] { loaded.Warning, session.Warning, engineWarning }.Where(message => !string.IsNullOrWhiteSpace(message));
-        if (warnings.Any())
-            await ShowMessageAsync("État local de BDM", string.Join("\n\n", warnings));
+        var warnings = new[] { loaded.Warning, session.Warning, engineWarning }
+            .Where(message => !string.IsNullOrWhiteSpace(message))
+            .ToArray();
+        if (warnings.Length > 0)
+        {
+            // Keep startup non-modal: a dialog here blocks the UI dispatcher and prevents
+            // browser-bridge requests from being handled while the main window is visible.
+            QueueLimitInfo.Text = string.Join(" ", warnings);
+            EngineStateText.Text = _service.IsConnected ? "Attention requise" : "Moteur indisponible";
+        }
 
         _browserMessageServer = new BrowserMessageServer(HandleBrowserRequestAsync);
         _browserMessageServer.Start();
