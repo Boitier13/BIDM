@@ -42,7 +42,8 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception exception)
         {
-            App.WriteStartupDiagnostic($"MainWindow.xaml failed: {exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}");
+            var restrictedErrorInfo = App.ReadRestrictedErrorInfo();
+            App.WriteStartupDiagnostic($"MainWindow.xaml failed: {exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}; {restrictedErrorInfo}");
             throw;
         }
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
