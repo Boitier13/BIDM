@@ -120,14 +120,22 @@ try {
   const attached = await command('Target.attachToTarget', { targetId: worker.id, flatten: true });
   const sessionId = attached.sessionId;
   const sessionCommand = (method, params = {}) => command(method, { ...params, sessionId });
+  await sessionCommand('Runtime.runIfWaitingForDebugger');
   await sessionCommand('Runtime.enable');
-  await waitFor(async () => {
-    const state = await sessionCommand('Runtime.evaluate', {
-      expression: 'typeof chrome !== "undefined" && !!chrome.runtime && typeof chrome.runtime.connectNative === "function"',
-      returnByValue: true,
-    });
-    return state.result?.value === true;
-  }, 15000, 'Edge did not initialize Native Messaging APIs in the extension service worker.');
+  let extensionRuntimeState = 'not evaluated';
+  try {
+    await waitFor(async () => {
+      const state = await sessionCommand('Runtime.evaluate', {
+        expression: 'JSON.stringify({location:globalThis.location?.href, chrome:typeof globalThis.chrome, runtime:typeof globalThis.chrome?.runtime, connectNative:typeof globalThis.chrome?.runtime?.connectNative})',
+        returnByValue: true,
+      });
+      extensionRuntimeState = state.result?.value ?? JSON.stringify(state.exceptionDetails ?? state);
+      const capabilities = JSON.parse(extensionRuntimeState);
+      return capabilities.chrome === 'object' && capabilities.runtime === 'object' && capabilities.connectNative === 'function';
+    }, 15000, 'Edge did not initialize Native Messaging APIs in the extension service worker.');
+  } catch (error) {
+    throw new Error(`${error.message} Last extension context: ${extensionRuntimeState}`);
+  }
   const expression = `(async () => JSON.stringify(await new Promise((resolve, reject) => {
     let settled = false;
     let port;
