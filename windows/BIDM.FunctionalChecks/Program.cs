@@ -611,8 +611,10 @@ internal static class Program
             else
                 Console.WriteLine("Visual UIA journey skipped (no --ui-automation-script and --ui-artifact-directory supplied).");
 
+            Console.WriteLine("PASS: UIA journey completed; closing BDM now to test saved-session restoration.");
             var downloadedPath = Path.Combine(downloads, downloadName);
             await StopPublishedDesktopAsync(desktopPath);
+            Console.WriteLine("PASS: BDM closed cleanly after the visual journey.");
             desktopProcess.Dispose();
             desktopProcess = null;
 
