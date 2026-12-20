@@ -496,7 +496,8 @@ internal static class Program
                 }
                 Assert(selectedContent is not null && selectedContent.SequenceEqual(selectedBytes),
                     $"selected multi-file torrent payload matches its advertised piece data; expected={Convert.ToHexString(selectedBytes)}, actual={(selectedContent is null ? "unreadable" : Convert.ToHexString(selectedContent))}");
-                Assert(!File.Exists(unselectedPath), "unselected torrent files are not written to disk");
+                Assert(!File.Exists(unselectedPath) || new FileInfo(unselectedPath).Length == 0,
+                    "unselected torrent file content is not downloaded (aria2 may leave an empty placeholder)");
                 Assert(selectionTracker.PeerOffers > 0, "the selected-file torrent was retrieved from the controlled BitTorrent peer");
             }
 
