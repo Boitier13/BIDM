@@ -5,6 +5,23 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+
+function Invoke-DotNet([string[]]$Arguments) {
+    Write-Host "dotnet $($Arguments -join ' ')"
+    $output = @(& dotnet @Arguments 2>&1)
+    $exitCode = $LASTEXITCODE
+    foreach ($line in $output) { Write-Output $line }
+    if ($exitCode -ne 0) {
+        $diagnostics = @($output | Where-Object { $_.ToString() -match '(?i)(error|failed|NU\d{4})' })
+        if ($diagnostics.Count -eq 0) { $diagnostics = @($output | Select-Object -Last 25) }
+        foreach ($line in $diagnostics) {
+            $message = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            Write-Output "::error title=dotnet failed::$message"
+        }
+        throw "dotnet $($Arguments[0]) failed with exit code $exitCode."
+    }
+}
+
 $project = Join-Path $PSScriptRoot "BIDM.Desktop\BIDM.Desktop.csproj"
 $browserHostProject = Join-Path $PSScriptRoot "BIDM.BrowserHost\BIDM.BrowserHost.csproj"
 $targetFramework = "net8.0-windows10.0.19041.0"
@@ -15,16 +32,13 @@ if (-not (Test-Path -LiteralPath $project)) {
 }
 
 Write-Host "SDK .NET utilisé :"
-dotnet --version
-if ($LASTEXITCODE -ne 0) { throw "Impossible d’exécuter le SDK .NET." }
+Invoke-DotNet @("--version")
 
 Write-Host "Restauration du projet WinUI 3 pour $runtime..."
-dotnet restore $project --runtime $runtime
-if ($LASTEXITCODE -ne 0) { throw "Échec de la restauration NuGet." }
+Invoke-DotNet @("restore", $project, "--runtime", $runtime)
 
 Write-Host "Compilation WinUI 3 ($Configuration, $runtime)..."
-dotnet build $project --configuration $Configuration --runtime $runtime --no-restore
-if ($LASTEXITCODE -ne 0) { throw "Échec de compilation de BDM." }
+Invoke-DotNet @("build", $project, "--configuration", $Configuration, "--runtime", $runtime, "--no-restore")
 
 $output = Join-Path $PSScriptRoot "BIDM.Desktop\bin\$Configuration\$targetFramework\$runtime\BDM.exe"
 if (-not (Test-Path -LiteralPath $output)) {
@@ -34,10 +48,8 @@ if (-not (Test-Path -LiteralPath $output)) {
 Write-Host "Compilation WinUI réussie : $output"
 
 Write-Host "Restauration et compilation de l’hôte Native Messaging..."
-dotnet restore $browserHostProject --runtime $runtime
-if ($LASTEXITCODE -ne 0) { throw "Échec de la restauration de l’hôte navigateur." }
-dotnet build $browserHostProject --configuration $Configuration --runtime $runtime --no-restore
-if ($LASTEXITCODE -ne 0) { throw "Échec de compilation de l’hôte navigateur." }
+Invoke-DotNet @("restore", $browserHostProject, "--runtime", $runtime)
+Invoke-DotNet @("build", $browserHostProject, "--configuration", $Configuration, "--runtime", $runtime, "--no-restore")
 
 $hostOutput = Join-Path $PSScriptRoot "BIDM.BrowserHost\bin\$Configuration\net8.0-windows10.0.19041.0\win-x64\BDM.BrowserHost.exe"
 if (-not (Test-Path -LiteralPath $hostOutput)) {
