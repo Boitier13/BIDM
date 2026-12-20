@@ -13,8 +13,17 @@ public partial class App : Application
     public App()
     {
         UnhandledException += (_, eventArgs) => WriteStartupDiagnostic($"Unhandled WinUI exception: {DescribeException(eventArgs.Exception)}");
-        WriteStartupDiagnostic("App constructor entered.");
-        InitializeComponent();
+        WriteStartupDiagnostic("App constructor entered; loading App.xaml.");
+        try
+        {
+            InitializeComponent();
+            WriteStartupDiagnostic("App.xaml loaded successfully.");
+        }
+        catch (Exception exception)
+        {
+            WriteStartupDiagnostic($"App.xaml failed: {exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}");
+            throw;
+        }
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
