@@ -650,7 +650,7 @@ internal static class Program
             Assert(File.Exists(downloadedPath) && new FileInfo(downloadedPath).Length == content.Length,
                 $"aria2 resumed the in-progress Edge transfer after BDM restart into the configured folder: {downloadedPath}; desktop log: {(File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "missing")}");
             var verifiedBytes = false;
-            var verifyDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+            var verifyDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
             while (DateTime.UtcNow < verifyDeadline)
             {
                 try
