@@ -120,6 +120,13 @@ try {
   });
 
   await command('Runtime.enable');
+  await waitFor(async () => {
+    const state = await command('Runtime.evaluate', {
+      expression: 'typeof chrome !== "undefined" && !!chrome.runtime',
+      returnByValue: true,
+    });
+    return state.result?.value === true;
+  }, 15000, 'Edge did not initialize the extension APIs in its popup page.');
   const expression = `(async () => JSON.stringify(await chrome.runtime.sendMessage({type:'bdm-send-current',url:${JSON.stringify(extensionUrl)}})))()`;
   const evaluation = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (evaluation.exceptionDetails) throw new Error(evaluation.exceptionDetails.text || 'Extension runtime evaluation failed.');
