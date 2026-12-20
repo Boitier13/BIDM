@@ -33,7 +33,17 @@ public sealed partial class MainWindow : Window
     public MainWindow(IDownloadService service)
     {
         _service = service;
-        InitializeComponent();
+        App.WriteStartupDiagnostic("MainWindow constructor entered; loading MainWindow.xaml.");
+        try
+        {
+            InitializeComponent();
+            App.WriteStartupDiagnostic("MainWindow.xaml loaded successfully.");
+        }
+        catch (Exception exception)
+        {
+            App.WriteStartupDiagnostic($"MainWindow.xaml failed: {exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}");
+            throw;
+        }
         var hwnd = WindowNative.GetWindowHandle(this);
         var appWindow = AppWindow.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(hwnd));
         appWindow.Resize(new SizeInt32(1180, 760));

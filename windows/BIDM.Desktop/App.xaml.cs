@@ -12,7 +12,7 @@ public partial class App : Application
 
     public App()
     {
-        UnhandledException += (_, eventArgs) => WriteStartupDiagnostic($"Unhandled WinUI exception: {eventArgs.Exception}");
+        UnhandledException += (_, eventArgs) => WriteStartupDiagnostic($"Unhandled WinUI exception: {DescribeException(eventArgs.Exception)}");
         WriteStartupDiagnostic("App constructor entered.");
         InitializeComponent();
     }
@@ -37,7 +37,25 @@ public partial class App : Application
         _window.Activate();
     }
 
-    private static void WriteStartupDiagnostic(string message)
+    private static string DescribeException(Exception exception)
+    {
+        var details = new List<string>();
+        foreach (var propertyName in new[] { "LineNumber", "LinePosition", "SourceUri", "BaseUri", "InnerException" })
+        {
+            try
+            {
+                var value = exception.GetType().GetProperty(propertyName)?.GetValue(exception);
+                if (value is not null) details.Add($"{propertyName}={value}");
+            }
+            catch { }
+        }
+        foreach (System.Collections.DictionaryEntry entry in exception.Data)
+            details.Add($"Data[{entry.Key}]={entry.Value}");
+        var metadata = details.Count == 0 ? string.Empty : $" [{string.Join("; ", details)}]";
+        return $"{exception.GetType().FullName} (HRESULT=0x{exception.HResult:X8}): {exception}{metadata}";
+    }
+
+    internal static void WriteStartupDiagnostic(string message)
     {
         try
         {
