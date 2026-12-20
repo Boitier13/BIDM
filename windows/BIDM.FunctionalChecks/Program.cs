@@ -454,7 +454,8 @@ internal static class Program
 
             var output = await stdoutTask;
             var errorOutput = await stderrTask;
-            Assert(node.ExitCode == 0, $"extension-to-native-host launch succeeded: {errorOutput} {output}");
+            var desktopDiagnostics = DescribePublishedDesktopProcesses(desktopPath);
+            Assert(node.ExitCode == 0, $"extension-to-native-host launch succeeded: {errorOutput} {output} Desktop process diagnostic: {desktopDiagnostics}");
             using (var result = JsonDocument.Parse(output))
                 Assert(result.RootElement.GetProperty("ok").GetBoolean(), "packaged browser flow was accepted by BDM");
 
@@ -479,6 +480,27 @@ internal static class Program
             try { Directory.Delete(root, recursive: true); }
             catch (DirectoryNotFoundException) { }
         }
+    }
+
+    private static string DescribePublishedDesktopProcesses(string desktopPath)
+    {
+        var expectedPath = Path.GetFullPath(desktopPath);
+        var descriptions = new List<string>();
+        foreach (var process in Process.GetProcessesByName("BDM"))
+        {
+            using (process)
+            {
+                try
+                {
+                    var imagePath = process.MainModule?.FileName ?? "unknown-image";
+                    if (string.Equals(Path.GetFullPath(imagePath), expectedPath, StringComparison.OrdinalIgnoreCase))
+                        descriptions.Add($"pid={process.Id}, exited={process.HasExited}, hwnd=0x{process.MainWindowHandle.ToInt64():X}, title={process.MainWindowTitle}");
+                }
+                catch (InvalidOperationException) { }
+                catch (System.ComponentModel.Win32Exception) { }
+            }
+        }
+        return descriptions.Count == 0 ? "no matching BDM.exe process remained" : string.Join("; ", descriptions);
     }
 
     private static async Task StopPublishedDesktopAsync(string desktopPath)

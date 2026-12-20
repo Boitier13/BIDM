@@ -12,6 +12,12 @@ on:
       - "browser-extension/**"
       - ".github/workflows/windows-bdm.yml"
   workflow_dispatch:
+    inputs:
+      live_desktop_smoke:
+        description: "Attempt the packaged WinUI launch from the hosted Windows session (diagnostic only)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -115,6 +121,29 @@ jobs:
           path: ${{ runner.temp }}/bdm-win-x64-package/app
           if-no-files-found: error
           retention-days: 14
+
+      - name: Diagnose live WinUI startup in the hosted Windows session
+        if: github.event_name == 'workflow_dispatch' && inputs.live_desktop_smoke
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:BDM_PACKAGE "app"
+          $arguments = @(
+            "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
+            "--configuration", "Release", "--runtime", "win-x64", "--",
+            "--aria2-path", (Join-Path $app "aria2\\aria2c.exe"),
+            "--desktop-path", (Join-Path $app "BDM.exe"),
+            "--browser-host-path", (Join-Path $app "native-host\\BDM.BrowserHost.exe"),
+            "--edge-background-path", (Join-Path $app "extensions\\edge\\background.js"),
+            "--extension-harness-path", "browser-extension/test-native-flow.mjs",
+            "--test-live-desktop"
+          )
+          $diagnosticOutput = @(& dotnet @arguments 2>&1)
+          foreach ($line in $diagnosticOutput) {
+            $safe = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            Write-Host "::notice title=Live WinUI diagnostic::$safe"
+          }
+          if ($LASTEXITCODE -ne 0) { Write-Host "The optional interactive smoke test did not pass; inspect desktop process diagnostics above." }
 
       - name: Diagnose WinUI XAML compiler failure
         if: steps.compile.outcome == 'failure'
