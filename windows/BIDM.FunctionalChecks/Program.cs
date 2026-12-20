@@ -40,8 +40,10 @@ internal static class Program
             await TestBrowserPipeAsync();
             var aria2Path = ReadArgument(args, "--aria2-path");
             var sftpServerPath = ReadArgument(args, "--sftp-server-path");
-            if (!string.IsNullOrWhiteSpace(aria2Path))
+            if (!string.IsNullOrWhiteSpace(aria2Path) && !args.Contains("--test-live-desktop", StringComparer.OrdinalIgnoreCase))
                 await TestRealAria2DownloadAsync(aria2Path, sftpServerPath);
+            else if (args.Contains("--test-live-desktop", StringComparer.OrdinalIgnoreCase))
+                Console.WriteLine("Full aria2 protocol suite skipped in live-desktop-only mode; the live Edge→BDM transfer is still exercised below.");
             else
                 Console.WriteLine("Real aria2 transfer skipped (no --aria2-path supplied).");
 
