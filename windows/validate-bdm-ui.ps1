@@ -175,43 +175,10 @@ Save-WindowScreenshot '06-settings.png'
 Click-Element 'Bdm.Torrent'
 $chooseTorrent = Wait-For { Find-ById 'SecondaryButton' } 'The torrent dialog did not expose its local-file picker action.'
 $chooseTorrent.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-$desktopRoot = [System.Windows.Automation.AutomationElement]::RootElement
-$fileNameCondition = [System.Windows.Automation.PropertyCondition]::new(
-    [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
-    '1001')
-$fileNameInput = $null
-try {
-    $fileNameInput = Wait-For {
-        $element = $desktopRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $fileNameCondition)
-        if ($null -ne $element) { $element } else { $null }
-    } 'Windows file picker did not expose its file-name input.' 4
-}
-catch { }
-$openedPickerFile = $false
-if ($null -ne $fileNameInput) {
-    try {
-        $fileNameInput.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue([System.IO.Path]::GetFullPath($TorrentPath))
-        $openButton = $null
-        try {
-            $openButton = Wait-For {
-                $open = Find-ByName 'Open'
-                if ($null -eq $open) { $open = Find-ByName 'Ouvrir' }
-                $open
-            } 'Windows file picker did not expose its Open button.' 4
-        }
-        catch { }
-        if ($null -ne $openButton) {
-            $openButton.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-            $openedPickerFile = $true
-        }
-    }
-    catch { }
-}
-if (-not $openedPickerFile) {
-    [System.Windows.Forms.SendKeys]::SendWait('%n')
-    [System.Windows.Forms.SendKeys]::SendWait([System.IO.Path]::GetFullPath($TorrentPath))
-    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-}
+Start-Sleep -Milliseconds 500
+[System.Windows.Forms.SendKeys]::SendWait('%n')
+[System.Windows.Forms.SendKeys]::SendWait([System.IO.Path]::GetFullPath($TorrentPath))
+[System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
 
 $firstTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.1' } 'Torrent selection dialog did not show the first file.'
 $secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'
