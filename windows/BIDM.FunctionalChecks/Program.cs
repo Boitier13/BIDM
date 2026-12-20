@@ -552,7 +552,7 @@ internal static class Program
                 DownloadDirectory = downloads,
                 MaxConcurrentDownloads = 2,
             }));
-            httpServer = new LocalFileServer(content, TimeSpan.FromMilliseconds(25));
+            httpServer = new LocalFileServer(content, TimeSpan.FromMilliseconds(100));
 
             await StopPublishedDesktopAsync(desktopPath);
             var desktopStartInfo = new ProcessStartInfo
