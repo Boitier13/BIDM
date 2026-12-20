@@ -76,13 +76,13 @@ internal static class Program
 
                 if (!string.IsNullOrWhiteSpace(edgeBrowserPath) && !string.IsNullOrWhiteSpace(edgeExtensionPath) && !string.IsNullOrWhiteSpace(realEdgeHarnessPath))
                     await TestRealBrowserFlowAsync("Microsoft Edge", "edge", edgeBrowserPath, edgeExtensionPath, browserHostPath, realEdgeHarnessPath, desktopPath,
-                        uiAutomationScript, uiArtifactDirectory);
+                        uiAutomationScript, uiArtifactDirectory, verifyRestore: true);
                 else
                     Console.WriteLine("Real Microsoft Edge/native-messaging check skipped (Edge paths were not supplied).");
 
                 if (!string.IsNullOrWhiteSpace(chromeBrowserPath) && !string.IsNullOrWhiteSpace(chromeExtensionPath) && !string.IsNullOrWhiteSpace(realEdgeHarnessPath))
                     await TestRealBrowserFlowAsync("Google Chrome", "chrome", chromeBrowserPath, chromeExtensionPath, browserHostPath, realEdgeHarnessPath, desktopPath,
-                        uiAutomationScript: null, uiArtifactDirectory: uiArtifactDirectory);
+                        uiAutomationScript: null, uiArtifactDirectory: uiArtifactDirectory, verifyRestore: false);
                 else
                     Console.WriteLine("Real Google Chrome/native-messaging check skipped (Chrome paths were not supplied).");
             }
@@ -535,7 +535,7 @@ internal static class Program
     }
 
     private static async Task TestRealBrowserFlowAsync(string browserName, string browserKind, string edgeBrowserPath, string edgeExtensionPath, string browserHostPath, string harnessPath, string desktopPath,
-        string? uiAutomationScript, string? uiArtifactDirectory)
+        string? uiAutomationScript, string? uiArtifactDirectory, bool verifyRestore)
     {
         edgeBrowserPath = Path.GetFullPath(edgeBrowserPath);
         edgeExtensionPath = Path.GetFullPath(edgeExtensionPath);
@@ -628,8 +628,28 @@ internal static class Program
             else
                 Console.WriteLine("Visual UIA journey skipped (no --ui-automation-script and --ui-artifact-directory supplied).");
 
-            Console.WriteLine("PASS: UIA journey completed; closing BDM now to test saved-session restoration.");
             var downloadedPath = Path.Combine(downloads, downloadName);
+            if (!verifyRestore)
+            {
+                var directDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(90);
+                while (DateTime.UtcNow < directDeadline)
+                {
+                    try
+                    {
+                        if (File.Exists(downloadedPath) &&
+                            (await File.ReadAllBytesAsync(downloadedPath)).SequenceEqual(content))
+                        {
+                            Console.WriteLine($"PASS: real {browserName} submitted a direct download to live BDM; exact file content verified.");
+                            return;
+                        }
+                    }
+                    catch (IOException) { }
+                    await Task.Delay(100);
+                }
+                throw new TimeoutException($"Real {browserName} did not complete the expected direct download: {downloadedPath}.");
+            }
+
+            Console.WriteLine("PASS: UIA journey completed; closing BDM now to test saved-session restoration.");
             await StopPublishedDesktopAsync(desktopPath);
             Console.WriteLine("PASS: BDM closed cleanly after the visual journey.");
             desktopProcess.Dispose();
@@ -648,11 +668,14 @@ internal static class Program
                 UseShellExecute = false,
             };
             restoredStartInfo.Environment["BDM_PROFILE_ROOT"] = profile;
+            Console.WriteLine($"Restarting BDM for {browserName} session restoration from the saved profile.");
             desktopProcess = Process.Start(restoredStartInfo) ?? throw new InvalidOperationException("Could not restart BDM to validate session restoration.");
+            Console.WriteLine($"Started restored BDM process {desktopProcess.Id}; waiting for the visible window.");
             var restoredTitle = await WaitForVisibleMainWindowAsync(desktopProcess, startupLogPath, TimeSpan.FromSeconds(30));
             Assert(restoredTitle.Contains("BDM", StringComparison.OrdinalIgnoreCase), "the BDM window is visible after restarting with the saved profile");
+            Console.WriteLine($"Restored BDM window is visible: '{restoredTitle}'. Waiting for its browser pipe.");
             await WaitForBrowserPipeReadyAsync(TimeSpan.FromSeconds(30));
-            Console.WriteLine("PASS: BDM main window is visible after restart; the restored transfer is verified against the exact source bytes below.");
+            Console.WriteLine("PASS: BDM main window and browser pipe are ready after restart; the restored transfer is verified against the exact source bytes below.");
 
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
             while (DateTime.UtcNow < deadline)
