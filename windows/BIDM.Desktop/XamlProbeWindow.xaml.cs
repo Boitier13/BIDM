@@ -1,4 +1,5 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Markup;
 
 namespace BDM.Desktop;
 
@@ -6,15 +7,16 @@ public sealed partial class XamlProbeWindow : Window
 {
     public XamlProbeWindow()
     {
-        App.WriteStartupDiagnostic("Minimal XamlProbeWindow constructor entered; loading compiled XAML.");
+        App.WriteStartupDiagnostic("XamlProbeWindow constructor entered; loading a minimal XAML string.");
         try
         {
-            InitializeComponent();
-            App.WriteStartupDiagnostic("Minimal XamlProbeWindow.xaml loaded successfully.");
+            Title = "BDM XAML Probe";
+            Content = XamlReader.Load("<Grid xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\"><TextBlock Text=\"Dynamic XAML loaded\" HorizontalAlignment=\"Center\" VerticalAlignment=\"Center\" /></Grid>");
+            App.WriteStartupDiagnostic("Minimal dynamic XAML loaded successfully.");
         }
         catch (Exception exception)
         {
-            App.WriteStartupDiagnostic($"Minimal XamlProbeWindow.xaml failed: {exception}");
+            App.WriteStartupDiagnostic($"Minimal dynamic XAML failed: {exception}");
             throw;
         }
     }
