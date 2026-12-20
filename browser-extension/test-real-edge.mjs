@@ -139,7 +139,7 @@ try {
   assert.equal(response?.type, 'accepted', response?.message ?? 'Edge extension did not receive a successful native-host reply.');
   assert.equal(response?.accepted, true);
   socket.close();
-  console.log(JSON.stringify({ ok: true, browser: 'Microsoft Edge', extensionId, message: response.response.message }));
+  console.log(JSON.stringify({ ok: true, browser: 'Microsoft Edge', extensionId, message: response.message }));
 } catch (error) {
   console.error(`${error.stack ?? error}${edgeError ? `\nEdge stderr tail: ${edgeError}` : ''}`);
   process.exitCode = 1;
