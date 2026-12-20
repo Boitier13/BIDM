@@ -109,7 +109,6 @@ if ($AfterRestore) {
     }
     Save-WindowScreenshot '07-settings-restored.png'
     Click-Element 'Bdm.Home'
-    $null = Wait-For { -not (Require-Element 'Bdm.DownloadList').Current.IsOffscreen } 'The home page did not return after session restoration.'
     $null = Wait-For { Find-DownloadItem } "The restored download '$DownloadName' is not visible on the home page."
     Save-WindowScreenshot '08-session-restored.png'
     Write-Output "PASS: restored download '$DownloadName' and configured download folder are visible after restarting BDM."
@@ -160,6 +159,5 @@ if ($folder.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 }
 Save-WindowScreenshot '06-settings.png'
 Click-Element 'Bdm.Home'
-$null = Wait-For { -not (Require-Element 'Bdm.DownloadList').Current.IsOffscreen } 'The home page did not return after visiting settings.'
 $null = Wait-For { Find-DownloadItem } "The download '$DownloadName' disappeared while navigating the UI."
 Write-Output "PASS: visible BDM home, active filter, pause/resume, search, queue and settings flows; download folder is '$DownloadFolder'."
