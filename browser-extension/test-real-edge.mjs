@@ -92,7 +92,10 @@ try {
   await writeFile(nativeManifestPath, JSON.stringify(manifest), 'utf8');
   registry('add', registryKey, '/ve', '/t', 'REG_SZ', '/d', path.resolve(nativeManifestPath), '/f');
 
-  const socket = new WebSocket(worker.webSocketDebuggerUrl);
+  const versionResponse = await fetch(`http://127.0.0.1:${devToolsPort}/json/version`);
+  if (!versionResponse.ok) throw new Error(`DevTools version endpoint returned HTTP ${versionResponse.status}.`);
+  const browserVersion = await versionResponse.json();
+  const socket = new WebSocket(browserVersion.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.addEventListener('open', resolve, { once: true });
     socket.addEventListener('error', reject, { once: true });
@@ -109,13 +112,17 @@ try {
   });
   const command = (method, params = {}) => new Promise((resolve, reject) => {
     const id = nextId++;
+    const { sessionId, ...commandParams } = params;
     pending.set(id, { resolve, reject });
-    socket.send(JSON.stringify({ id, method, params }));
+    socket.send(JSON.stringify({ id, method, params: commandParams, ...(sessionId ? { sessionId } : {}) }));
   });
 
-  await command('Runtime.enable');
+  const attached = await command('Target.attachToTarget', { targetId: worker.id, flatten: true });
+  const sessionId = attached.sessionId;
+  const sessionCommand = (method, params = {}) => command(method, { ...params, sessionId });
+  await sessionCommand('Runtime.enable');
   await waitFor(async () => {
-    const state = await command('Runtime.evaluate', {
+    const state = await sessionCommand('Runtime.evaluate', {
       expression: 'typeof chrome !== "undefined" && !!chrome.runtime && typeof chrome.runtime.connectNative === "function"',
       returnByValue: true,
     });
@@ -133,7 +140,7 @@ try {
       port.postMessage({version:1,type:'add-downloads',source:'toolbar',urls:[${JSON.stringify(extensionUrl)}]});
     } catch (error) { finish(reject, error); }
   })))()`;
-  const evaluation = await command('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  const evaluation = await sessionCommand('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   if (evaluation.exceptionDetails) throw new Error(evaluation.exceptionDetails.text || 'Edge Native Messaging evaluation failed.');
   const response = JSON.parse(evaluation.result.value);
   assert.equal(response?.type, 'accepted', response?.message ?? 'Edge extension did not receive a successful native-host reply.');
