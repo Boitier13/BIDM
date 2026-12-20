@@ -74,6 +74,7 @@ const api = {
 api.runtime.onMessage.addListener = listener => { messageListener = listener; };
 
 const context = {
+  browser: null,
   chrome: api,
   setTimeout,
   clearTimeout,
