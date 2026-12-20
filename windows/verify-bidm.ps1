@@ -28,7 +28,23 @@ function Invoke-DotNet([string[]]$Arguments) {
                 foreach ($jsonFile in $jsonFiles) {
                     $content = Get-Content -LiteralPath $jsonFile.FullName -Raw
                     $diagnostics += "Contents of $($jsonFile.FullName):"
-                    $diagnostics += $content.Substring(0, [Math]::Min($content.Length, 12000)) -split "`r?`n" | Select-Object -First 30
+                    $diagnostics += $content.Substring(0, [Math]::Min($content.Length, 3000)) -split "`r?`n" | Select-Object -First 10
+                }
+                $inputFile = $compilerFiles | Where-Object { $_.Name -eq 'input.json' } | Select-Object -First 1
+                $compilerExe = Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.nuget\packages\microsoft.windowsappsdk') -Filter 'XamlCompiler.exe' -Recurse -File -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+                if ($inputFile -and $compilerExe) {
+                    $rerunOutput = Join-Path $inputFile.DirectoryName 'output-diagnostic.json'
+                    $compilerPath = $compilerExe.FullName
+                    $compilerMessages = @(& $compilerPath $inputFile.FullName $rerunOutput 2>&1)
+                    $compilerExitCode = $LASTEXITCODE
+                    $diagnostics += "Direct XamlCompiler exit code: $compilerExitCode"
+                    $diagnostics += $compilerMessages | Select-Object -Last 20
+                    if (Test-Path -LiteralPath $rerunOutput) {
+                        $result = Get-Content -LiteralPath $rerunOutput -Raw
+                        $diagnostics += "Direct XamlCompiler result:"
+                        $diagnostics += $result.Substring(0, [Math]::Min($result.Length, 3000))
+                    }
                 }
             }
         }
