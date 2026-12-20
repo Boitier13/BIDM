@@ -242,12 +242,13 @@ internal static class Program
             while (DateTime.UtcNow < deadline)
             {
                 await service.RefreshAsync();
-                metalinkItem = service.Items.SingleOrDefault(candidate => candidate.Source == "Fichier local · Metalink");
+                metalinkItem = service.Items.SingleOrDefault(candidate => candidate.Name == "metalink.bin");
                 if (metalinkItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a Metalink error: {metalinkItem.ErrorMessage}");
                 if (metalinkItem?.Status == "Terminé") break;
                 await Task.Delay(100);
             }
-            Assert(metalinkItem?.Status == "Terminé", "real aria2 Metalink task reaches the completed state");
+            var metalinkDiagnostics = string.Join(", ", service.Items.Select(candidate => candidate.Name + "[" + candidate.Source + "]=" + candidate.Status + ":" + candidate.Progress + "%:" + candidate.TargetPath + ":" + candidate.ErrorMessage));
+            Assert(metalinkItem?.Status == "Terminé", $"real aria2 Metalink task reaches the completed state; current tasks: {metalinkDiagnostics}");
             var metalinkPath = Path.Combine(downloadDirectory, "metalink.bin");
             Assert(File.Exists(metalinkPath), "Metalink download exists at the descriptor's named path");
             Assert((await File.ReadAllBytesAsync(metalinkPath)).SequenceEqual(expected), "Metalink HTTP source bytes match the expected digest and payload");
@@ -275,12 +276,13 @@ internal static class Program
             while (DateTime.UtcNow < deadline)
             {
                 await service.RefreshAsync();
-                torrentItem = service.Items.SingleOrDefault(candidate => candidate.Source == "Fichier local · BitTorrent");
+                torrentItem = service.Items.SingleOrDefault(candidate => candidate.Name == "torrent.bin");
                 if (torrentItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported a BitTorrent/web-seed error: {torrentItem.ErrorMessage}");
                 if (torrentItem?.Status == "Terminé") break;
                 await Task.Delay(100);
             }
-            Assert(torrentItem?.Status == "Terminé", "real aria2 .torrent web-seed task reaches the completed state");
+            var torrentDiagnostics = string.Join(", ", service.Items.Select(candidate => candidate.Name + "[" + candidate.Source + "]=" + candidate.Status + ":" + candidate.Progress + "%:" + candidate.TargetPath + ":" + candidate.ErrorMessage));
+            Assert(torrentItem?.Status == "Terminé", $"real aria2 .torrent web-seed task reaches the completed state; current tasks: {torrentDiagnostics}");
             Assert((await File.ReadAllBytesAsync(torrentItem!.TargetPath)).SequenceEqual(expected), "BitTorrent metainfo integrity and web-seed payload are verified");
 
             var cancelUri = new Uri(new Uri(httpServer.Url).GetLeftPart(UriPartial.Authority) + "/cancel.bin");
