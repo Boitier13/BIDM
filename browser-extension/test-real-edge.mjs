@@ -53,8 +53,9 @@ async function terminateEdge() {
 
 try {
   edge = spawn(edgePath, [
-    '--headless=new',
     '--disable-gpu',
+    '--window-position=-32000,-32000',
+    '--window-size=1,1',
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
