@@ -18,6 +18,11 @@ $compiler = Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE ".nuget\packa
     Select-Object -First 1
 Publish-Diagnostic "XAML compiler inputs: input=$([bool]$inputFile), compiler=$([bool]$compiler)"
 
+if ($inputFile) {
+    $inputJson = Get-Content -LiteralPath $inputFile.FullName -Raw
+    Publish-Diagnostic "XAML compiler input JSON size: $($inputJson.Length) characters; prefix: $($inputJson.Substring(0, [Math]::Min($inputJson.Length, 2500)))"
+}
+
 if ($inputFile -and $compiler) {
     Publish-Diagnostic "Starting direct XamlCompiler invocation."
     $diagnosticOutput = Join-Path $inputFile.DirectoryName "output-diagnostic.json"
@@ -38,10 +43,18 @@ if ($inputFile -and $compiler) {
             $result = Get-Content -LiteralPath $diagnosticOutput -Raw
             Publish-Diagnostic "Direct XamlCompiler output JSON: $($result.Substring(0, [Math]::Min($result.Length, 5000)))"
         }
-        else {
-            Publish-Diagnostic "Direct XamlCompiler invocation did not create an output JSON."
-        }
+    else {
+        Publish-Diagnostic "Direct XamlCompiler invocation did not create an output JSON."
     }
+}
+
+$recentEvents = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = (Get-Date).AddMinutes(-5) } -ErrorAction SilentlyContinue |
+    Where-Object { $_.ProviderName -match '(?i)\.NET Runtime|Application Error' -and $_.Message -match '(?i)XamlCompiler|Microsoft.UI.Xaml' } |
+    Select-Object -First 5
+foreach ($event in $recentEvents) {
+    $message = ($event.Message -replace "`r?`n", ' ')
+    Publish-Diagnostic "Windows event $($event.Id): $($message.Substring(0, [Math]::Min($message.Length, 2500)))"
+}
     catch {
         Publish-Diagnostic "Direct XamlCompiler invocation threw $($_.Exception.GetType().FullName): $($_.Exception.Message)"
     }
