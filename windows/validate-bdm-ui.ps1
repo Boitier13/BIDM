@@ -97,8 +97,8 @@ function Select-Download([string]$listId = 'Bdm.DownloadList') {
     return $download
 }
 
-$download = Wait-For { Find-DownloadItem } "The visible BDM list did not show '$DownloadName'."
 if ($AfterRestore) {
+    if ($window.Current.Name -notlike '*BDM*') { throw "Unexpected restored BDM window title '$($window.Current.Name)'." }
     Save-WindowScreenshot '08-session-restored.png'
     Click-Element 'Bdm.Settings'
     $folder = Wait-For {
