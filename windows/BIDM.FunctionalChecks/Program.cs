@@ -7,11 +7,19 @@ using System.Text.Json;
 using System.IO.Pipes;
 using System.Security.Cryptography;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using BDM.Desktop;
 
 internal static class Program
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern int GetWindowText(IntPtr window, StringBuilder text, int maxCount);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(IntPtr window);
 
     private static async Task<int> Main(string[] args)
     {
@@ -583,14 +591,17 @@ internal static class Program
                 MaxConcurrentDownloads = 2,
             }));
 
-            desktopProcess = Process.Start(new ProcessStartInfo
+            var desktopStartInfo = new ProcessStartInfo
             {
                 FileName = desktopPath,
                 WorkingDirectory = Path.GetDirectoryName(desktopPath)!,
                 UseShellExecute = false,
-                CreateNoWindow = true,
-            }) ?? throw new InvalidOperationException("Could not start the published BDM desktop process.");
+            };
+            desktopStartInfo.Environment["LOCALAPPDATA"] = profile;
+            desktopProcess = Process.Start(desktopStartInfo) ?? throw new InvalidOperationException("Could not start the published BDM desktop process.");
             Console.WriteLine($"Started published BDM directly for live smoke test: pid={desktopProcess.Id}.");
+            var windowTitle = await WaitForVisibleMainWindowAsync(desktopProcess, Path.Combine(profile, "BDM", "logs", "desktop-startup.log"), TimeSpan.FromSeconds(30));
+            Console.WriteLine($"Live WinUI main window is visible: title={windowTitle}.");
 
             var startInfo = new ProcessStartInfo
             {
@@ -633,9 +644,16 @@ internal static class Program
 
             var downloadedPath = Path.Combine(downloads, "sample.bin");
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-            while (DateTime.UtcNow < deadline && !File.Exists(downloadedPath))
+            while (DateTime.UtcNow < deadline)
+            {
+                try
+                {
+                    if (File.Exists(downloadedPath) && new FileInfo(downloadedPath).Length == content.Length) break;
+                }
+                catch (IOException) { }
                 await Task.Delay(100);
-            Assert(File.Exists(downloadedPath), "published WinUI app and bundled aria2 complete a browser-submitted transfer");
+            }
+            Assert(File.Exists(downloadedPath) && new FileInfo(downloadedPath).Length == content.Length, "published WinUI app and bundled aria2 complete a browser-submitted transfer");
             Assert((await File.ReadAllBytesAsync(downloadedPath)).SequenceEqual(content), "browser-submitted download matches the HTTP source bytes");
             Console.WriteLine("Packaged Edge extension worker → Native Messaging host → WinUI app → bundled aria2 HTTP transfer passed.");
         }
@@ -653,6 +671,35 @@ internal static class Program
             try { Directory.Delete(root, recursive: true); }
             catch (DirectoryNotFoundException) { }
         }
+    }
+
+    private static async Task<string> WaitForVisibleMainWindowAsync(Process process, string startupLogPath, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        string observed = "no visible BDM main window yet";
+        while (DateTime.UtcNow < deadline)
+        {
+            process.Refresh();
+            if (process.HasExited)
+            {
+                var exitCode = unchecked((uint)process.ExitCode);
+                var startupLog = File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "No managed startup log was written.";
+                throw new InvalidOperationException($"Published BDM exited before showing its WinUI window (0x{exitCode:X8}). Startup log: {startupLog}");
+            }
+
+            var window = process.MainWindowHandle;
+            if (window != IntPtr.Zero && IsWindowVisible(window))
+            {
+                var title = new StringBuilder(512);
+                _ = GetWindowText(window, title, title.Capacity);
+                observed = $"visible window handle=0x{window.ToInt64():X}, title='{title}'";
+                if (title.ToString().Contains("BDM", StringComparison.OrdinalIgnoreCase)) return title.ToString();
+            }
+            await Task.Delay(100);
+        }
+
+        var finalLog = File.Exists(startupLogPath) ? await File.ReadAllTextAsync(startupLogPath) : "No managed startup log was written.";
+        throw new TimeoutException($"Published BDM did not expose a visible BDM WinUI window within {timeout}. Last observation: {observed}. Startup log: {finalLog}");
     }
 
     private static string DescribePublishedDesktopProcesses(string desktopPath, Process? launchedProcess)
