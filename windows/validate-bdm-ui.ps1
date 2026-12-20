@@ -2,9 +2,10 @@ param(
     [Parameter(Mandatory = $true)][int]$ProcessId,
     [Parameter(Mandatory = $true)][string]$DownloadName,
     [Parameter(Mandatory = $true)][string]$DownloadFolder,
-    [Parameter(Mandatory = $true)][string]$TorrentPath,
+    [string]$TorrentPath,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
-    [switch]$AfterRestore
+    [switch]$AfterRestore,
+    [switch]$TorrentDialogOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -121,6 +122,36 @@ function Select-Download([string]$listId = 'Bdm.DownloadList') {
     return $download
 }
 
+if ($TorrentDialogOnly) {
+    if ([string]::IsNullOrWhiteSpace($TorrentPath)) { throw 'TorrentDialogOnly requires TorrentPath.' }
+    Click-Element 'Bdm.Torrent'
+    $chooseTorrent = Wait-For { Find-ById 'SecondaryButton' } 'The torrent dialog did not expose its local-file action.'
+    $chooseTorrent.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $firstTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.1' } 'Torrent selection dialog did not show the first file.'
+    $secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'
+    $firstToggle = $firstTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    $secondToggle = $secondTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($firstToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On -or
+        $secondToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
+        throw 'Every file in the torrent should be selected by default.'
+    }
+    $summary = Wait-For { Find-ById 'Bdm.TorrentSelectionSummary' } 'Torrent selection dialog did not expose the selected-size summary.'
+    if ($summary.Current.Name -notmatch '2 fichier') { throw "Initial torrent summary is unexpected: '$($summary.Current.Name)'." }
+    Save-WindowScreenshot '07-torrent-file-selection.png'
+    $firstToggle.Toggle()
+    $null = Wait-For {
+        $currentFirst = Find-ById 'Bdm.TorrentFile.1'
+        $currentSecond = Find-ById 'Bdm.TorrentFile.2'
+        $currentSummary = Find-ById 'Bdm.TorrentSelectionSummary'
+        if ($currentFirst.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off -and
+            $currentSecond.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On -and
+            $currentSummary.Current.Name -match '1 fichier') { $currentSummary } else { $null }
+    } 'Unchecking one torrent file did not update the selected count or leave the other file selected.'
+    Save-WindowScreenshot '07-torrent-file-selection-updated.png'
+    Write-Output 'PASS: torrent selection dialog is visible; default selection and live summary update were verified.'
+    exit 0
+}
+
 if ($AfterRestore) {
     Save-WindowScreenshot '08-session-restored.png'
     Write-Output "PASS: the restored BDM window is visible; the real transfer is verified after restart by the functional check."
@@ -171,33 +202,5 @@ if ($folder.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 }
 Save-WindowScreenshot '06-settings.png'
 
-# Exercise the real local-torrent import flow and inspect the multi-file selection dialog.
-Click-Element 'Bdm.Torrent'
-$chooseTorrent = Wait-For { Find-ById 'SecondaryButton' } 'The torrent dialog did not expose its local-file action.'
-$chooseTorrent.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-
-$firstTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.1' } 'Torrent selection dialog did not show the first file.'
-$secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'
-$firstToggle = $firstTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-$secondToggle = $secondTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-if ($firstToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On -or
-    $secondToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) {
-    throw 'Every file in the torrent should be selected by default.'
-}
-$summary = Wait-For { Find-ById 'Bdm.TorrentSelectionSummary' } 'Torrent selection dialog did not expose the selected-size summary.'
-if ($summary.Current.Name -notmatch '2 fichier') { throw "Initial torrent summary is unexpected: '$($summary.Current.Name)'." }
-Save-WindowScreenshot '07-torrent-file-selection.png'
-$firstToggle.Toggle()
-$null = Wait-For {
-    $currentFirst = Find-ById 'Bdm.TorrentFile.1'
-    $currentSecond = Find-ById 'Bdm.TorrentFile.2'
-    $currentSummary = Find-ById 'Bdm.TorrentSelectionSummary'
-    if ($currentFirst.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::Off -and
-        $currentSecond.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On -and
-        $currentSummary.Current.Name -match '1 fichier') { $currentSummary } else { $null }
-} 'Unchecking one torrent file did not update the selected count or leave the other file selected.'
-$summary = Find-ById 'Bdm.TorrentSelectionSummary'
-Save-WindowScreenshot '07-torrent-file-selection-updated.png'
-Click-ByName 'Annuler'
-Write-Output "PASS: visible BDM home, active filter, pause/resume, search, queue, settings and multi-file torrent selection flows; download folder is '$DownloadFolder'."
+Write-Output "PASS: visible BDM home, active filter, pause/resume, search, queue and settings flows; download folder is '$DownloadFolder'."
 exit 0

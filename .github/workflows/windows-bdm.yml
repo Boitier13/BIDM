@@ -107,6 +107,24 @@ jobs:
             if (-not (Test-Path -LiteralPath $path)) { throw "Expected package file is missing: $path" }
           }
 
+      - name: Visually validate the multi-file torrent dialog in WinUI
+        shell: pwsh
+        run: |
+          $arguments = @(
+            "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
+            "--configuration", "Release", "--runtime", "win-x64", "--",
+            "--test-torrent-selection-ui",
+            "--desktop-path", (Join-Path $env:BDM_PACKAGE "app\BDM.exe"),
+            "--ui-automation-script", "windows/validate-bdm-ui.ps1",
+            "--ui-artifact-directory", (Join-Path $env:RUNNER_TEMP "bdm-ui-validation\torrent-selection")
+          )
+          & dotnet @arguments 2>&1 | ForEach-Object {
+            $safe = $_.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+            Write-Host "::notice title=Torrent dialog UIA::$safe"
+          }
+          $checkExitCode = $LASTEXITCODE
+          if ($checkExitCode -ne 0) { throw "Torrent dialog UI validation failed with exit code $checkExitCode." }
+
       - name: Run service, visual UI, Edge-to-BDM and session-restore checks
         shell: pwsh
         run: |

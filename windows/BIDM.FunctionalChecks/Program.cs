@@ -34,6 +34,17 @@ internal static class Program
                 Console.WriteLine("The packaged BDM minimal XAML window is visible.");
                 return 0;
             }
+            if (args.Contains("--test-torrent-selection-ui", StringComparer.OrdinalIgnoreCase))
+            {
+                var desktopPath = ReadArgument(args, "--desktop-path")
+                    ?? throw new ArgumentException("--desktop-path is required for --test-torrent-selection-ui.");
+                var uiAutomationScript = ReadArgument(args, "--ui-automation-script")
+                    ?? throw new ArgumentException("--ui-automation-script is required for --test-torrent-selection-ui.");
+                var uiArtifactDirectory = ReadArgument(args, "--ui-artifact-directory")
+                    ?? throw new ArgumentException("--ui-artifact-directory is required for --test-torrent-selection-ui.");
+                await TestTorrentSelectionWinUiAsync(desktopPath, uiAutomationScript, uiArtifactDirectory);
+                return 0;
+            }
 
             TestDownloadOptions();
             TestTorrentMetainfoReader();
@@ -97,6 +108,50 @@ internal static class Program
         {
             Console.Error.WriteLine($"Functional check failed: {exception}");
             return 1;
+        }
+    }
+
+    private static async Task TestTorrentSelectionWinUiAsync(string desktopPath, string uiAutomationScript, string uiArtifactDirectory)
+    {
+        desktopPath = Path.GetFullPath(desktopPath);
+        uiAutomationScript = Path.GetFullPath(uiAutomationScript);
+        uiArtifactDirectory = Path.GetFullPath(uiArtifactDirectory);
+        Assert(File.Exists(desktopPath), $"Packaged BDM exists for torrent-selection UI check: {desktopPath}");
+        Assert(File.Exists(uiAutomationScript), $"WinUI automation script exists: {uiAutomationScript}");
+
+        var root = Path.Combine(Path.GetTempPath(), "BDM.TorrentSelectionUI", Guid.NewGuid().ToString("N"));
+        var profile = Path.Combine(root, "profile");
+        var torrentPath = Path.Combine(root, "multi-file-ui.torrent");
+        Process? desktop = null;
+        try
+        {
+            Directory.CreateDirectory(profile);
+            var torrent = BuildMultiFileTorrent(new byte[] { 1, 2, 3, 4 }, new byte[] { 5, 6, 7 }, "http://127.0.0.1:1/announce");
+            await File.WriteAllBytesAsync(torrentPath, torrent);
+            await StopPublishedDesktopAsync(desktopPath);
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = desktopPath,
+                WorkingDirectory = Path.GetDirectoryName(desktopPath)!,
+                UseShellExecute = false,
+            };
+            startInfo.Environment["BDM_PROFILE_ROOT"] = profile;
+            startInfo.Environment["BDM_UI_AUTOMATION_TORRENT_PATH"] = torrentPath;
+            desktop = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start BDM for the torrent-selection UI validation.");
+            var startupLogPath = Path.Combine(profile, "BDM", "logs", "desktop-startup.log");
+            var title = await WaitForVisibleMainWindowAsync(desktop, startupLogPath, TimeSpan.FromSeconds(30));
+            Assert(title.Contains("BDM", StringComparison.OrdinalIgnoreCase), $"visible BDM window is ready for torrent selection: '{title}'");
+            await WaitForBrowserPipeReadyAsync(TimeSpan.FromSeconds(30));
+            await RunUiAutomationScriptAsync(uiAutomationScript, desktop.Id, "torrent-ui-test.bin", Path.Combine(root, "downloads"), torrentPath, uiArtifactDirectory,
+                afterRestore: false, torrentDialogOnly: true);
+            Console.WriteLine("PASS: live WinUI multi-file torrent dialog rendered, default selection and recalculated summary verified.");
+        }
+        finally
+        {
+            await StopPublishedDesktopAsync(desktopPath);
+            desktop?.Dispose();
+            try { Directory.Delete(root, recursive: true); }
+            catch (DirectoryNotFoundException) { }
         }
     }
 
@@ -640,7 +695,6 @@ internal static class Program
         LocalFileServer? httpServer = null;
         Process? node = null;
         Process? desktopProcess = null;
-        string? uiTorrentPath = null;
 
         try
         {
@@ -652,12 +706,6 @@ internal static class Program
                 MaxConcurrentDownloads = 2,
             }));
             httpServer = new LocalFileServer(content, TimeSpan.FromMilliseconds(100));
-            if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory))
-            {
-                uiTorrentPath = Path.Combine(root, "ui-multi-file.torrent");
-                var uiTorrent = BuildMultiFileTorrent(new byte[] { 1, 2, 3, 4 }, new byte[] { 5, 6, 7 }, "http://127.0.0.1:1/announce");
-                await File.WriteAllBytesAsync(uiTorrentPath, uiTorrent);
-            }
 
             await StopPublishedDesktopAsync(desktopPath);
             var desktopStartInfo = new ProcessStartInfo
@@ -667,7 +715,6 @@ internal static class Program
                 UseShellExecute = false,
             };
             desktopStartInfo.Environment["BDM_PROFILE_ROOT"] = profile;
-            if (uiTorrentPath is not null) desktopStartInfo.Environment["BDM_UI_AUTOMATION_TORRENT_PATH"] = uiTorrentPath;
             desktopProcess = Process.Start(desktopStartInfo) ?? throw new InvalidOperationException($"Could not start BDM for the real {browserName} end-to-end flow.");
             var startupLogPath = Path.Combine(profile, "BDM", "logs", "desktop-startup.log");
             var windowTitle = await WaitForVisibleMainWindowAsync(desktopProcess, startupLogPath, TimeSpan.FromSeconds(30));
@@ -713,8 +760,9 @@ internal static class Program
             }
 
             var downloadName = Path.GetFileName(new Uri(httpServer.Url).AbsolutePath);
-            if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory) && uiTorrentPath is not null)
-                await RunUiAutomationScriptAsync(uiAutomationScript, desktopProcess.Id, downloadName, downloads, uiTorrentPath, uiArtifactDirectory, afterRestore: false);
+            if (!string.IsNullOrWhiteSpace(uiAutomationScript) && !string.IsNullOrWhiteSpace(uiArtifactDirectory))
+                await RunUiAutomationScriptAsync(uiAutomationScript, desktopProcess.Id, downloadName, downloads, null,
+                    Path.Combine(uiArtifactDirectory, "standard"), afterRestore: false);
             else
                 Console.WriteLine("Visual UIA journey skipped (no --ui-automation-script and --ui-artifact-directory supplied).");
 
@@ -815,7 +863,7 @@ internal static class Program
     }
 
     private static async Task RunUiAutomationScriptAsync(string scriptPath, int processId, string downloadName, string downloadFolder,
-        string torrentPath, string outputDirectory, bool afterRestore)
+        string? torrentPath, string outputDirectory, bool afterRestore, bool torrentDialogOnly = false)
     {
         scriptPath = Path.GetFullPath(scriptPath);
         Assert(File.Exists(scriptPath), $"Windows UI automation script exists: {scriptPath}");
@@ -823,12 +871,13 @@ internal static class Program
         Directory.CreateDirectory(outputDirectory);
         var expectedScreenshots = afterRestore
             ? new[] { "08-session-restored.png" }
-            : new[]
-            {
-                "01-home-active.png", "02-filter-active.png", "03-download-paused.png",
-                "04-queue.png", "05-search-empty.png", "06-settings.png",
-                "07-torrent-file-selection.png", "07-torrent-file-selection-updated.png",
-            };
+            : torrentDialogOnly
+                ? new[] { "07-torrent-file-selection.png", "07-torrent-file-selection-updated.png" }
+                : new[]
+                {
+                    "01-home-active.png", "02-filter-active.png", "03-download-paused.png",
+                    "04-queue.png", "05-search-empty.png", "06-settings.png",
+                };
         var startInfo = new ProcessStartInfo
         {
             FileName = "powershell.exe",
@@ -846,11 +895,15 @@ internal static class Program
         startInfo.ArgumentList.Add(downloadName);
         startInfo.ArgumentList.Add("-DownloadFolder");
         startInfo.ArgumentList.Add(downloadFolder);
-        startInfo.ArgumentList.Add("-TorrentPath");
-        startInfo.ArgumentList.Add(torrentPath);
+        if (!string.IsNullOrWhiteSpace(torrentPath))
+        {
+            startInfo.ArgumentList.Add("-TorrentPath");
+            startInfo.ArgumentList.Add(torrentPath);
+        }
         startInfo.ArgumentList.Add("-OutputDirectory");
         startInfo.ArgumentList.Add(outputDirectory);
         if (afterRestore) startInfo.ArgumentList.Add("-AfterRestore");
+        if (torrentDialogOnly) startInfo.ArgumentList.Add("-TorrentDialogOnly");
 
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Windows UI Automation for BDM.");
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(120);
