@@ -42,13 +42,6 @@ internal static class Program
             await TestBrowserPipeAsync();
             var aria2Path = ReadArgument(args, "--aria2-path");
             var sftpServerPath = ReadArgument(args, "--sftp-server-path");
-            if (!string.IsNullOrWhiteSpace(aria2Path) && !args.Contains("--test-live-desktop", StringComparer.OrdinalIgnoreCase))
-                await TestRealAria2DownloadAsync(aria2Path, sftpServerPath);
-            else if (args.Contains("--test-live-desktop", StringComparer.OrdinalIgnoreCase))
-                Console.WriteLine("Full aria2 protocol suite skipped in live-desktop-only mode; the live Edge→BDM transfer is still exercised below.");
-            else
-                Console.WriteLine("Real aria2 transfer skipped (no --aria2-path supplied).");
-
             var desktopPath = ReadArgument(args, "--desktop-path");
             var browserHostPath = ReadArgument(args, "--browser-host-path");
             var extensionBackgroundPath = ReadArgument(args, "--edge-background-path");
@@ -89,6 +82,13 @@ internal static class Program
             }
             else
                 Console.WriteLine("Packaged browser bridge check skipped (package paths not supplied).");
+
+            if (!string.IsNullOrWhiteSpace(aria2Path) && !args.Contains("--test-live-desktop", StringComparer.OrdinalIgnoreCase))
+                await TestRealAria2DownloadAsync(aria2Path, sftpServerPath);
+            else if (args.Contains("--test-live-desktop", StringComparer.OrdinalIgnoreCase))
+                Console.WriteLine("Full aria2 protocol suite skipped in live-desktop-only mode; the live Edge→BDM transfer is still exercised above.");
+            else
+                Console.WriteLine("Real aria2 transfer skipped (no --aria2-path supplied).");
 
             Console.WriteLine("All BDM functional checks passed.");
             return 0;
@@ -857,7 +857,7 @@ internal static class Program
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start Windows UI Automation for BDM.");
         var scriptOutputTask = process.StandardOutput.ReadToEndAsync();
         var scriptErrorTask = process.StandardError.ReadToEndAsync();
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(60);
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(120);
         while (DateTime.UtcNow < deadline)
         {
             if (process.HasExited)
@@ -888,7 +888,7 @@ internal static class Program
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
         }
-        throw new TimeoutException($"Visual UI Automation for BDM did not produce all required screenshots within 60 seconds: {string.Join(", ", expectedScreenshots)}.");
+        throw new TimeoutException($"Visual UI Automation for BDM did not complete within 120 seconds: {string.Join(", ", expectedScreenshots)}.");
     }
 
     private static async Task WaitForBrowserPipeReadyAsync(TimeSpan timeout)

@@ -26,6 +26,7 @@ jobs:
   build-winui:
     name: Build, package and smoke-test BDM · Windows x64
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -139,12 +140,11 @@ jobs:
             "--firefox-background-path", (Join-Path $app "extensions\firefox\background.js"),
             "--extension-harness-path", "browser-extension/test-native-flow.mjs"
           )
-          $checkOutput = @(& dotnet @arguments 2>&1)
-          $checkExitCode = $LASTEXITCODE
-          foreach ($line in $checkOutput) {
-            $safe = $line.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
+          & dotnet @arguments 2>&1 | ForEach-Object {
+            $safe = $_.ToString() -replace '%', '%25' -replace "`r", '%0D' -replace "`n", '%0A'
             Write-Host "::notice title=Functional checks::$safe"
           }
+          $checkExitCode = $LASTEXITCODE
           if ($checkExitCode -ne 0) { throw "Functional checks failed with exit code $checkExitCode." }
 
       - name: Upload validated unpackaged Windows distribution
