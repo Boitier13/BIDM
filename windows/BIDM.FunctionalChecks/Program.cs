@@ -260,7 +260,7 @@ internal static class Program
             while (DateTime.UtcNow < deadline)
             {
                 await service.RefreshAsync();
-                ftpItem = service.Items.SingleOrDefault(candidate => candidate.Name == "sample.bin" && candidate.TargetPath.StartsWith(ftpDirectory, StringComparison.OrdinalIgnoreCase));
+                ftpItem = service.Items.SingleOrDefault(candidate => candidate.Name == "sample.bin" && candidate.Source.EndsWith("FTP", StringComparison.OrdinalIgnoreCase));
                 if (ftpItem?.Status == "Erreur") throw new InvalidOperationException($"aria2 reported an FTP error: {ftpItem.ErrorMessage}");
                 if (ftpItem?.Status == "Terminé") break;
                 await Task.Delay(100);
