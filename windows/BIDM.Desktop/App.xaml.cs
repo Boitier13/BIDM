@@ -60,8 +60,8 @@ public partial class App : Application
     {
         try
         {
-            var result = RoGetRestrictedErrorInfo(out var errorInfo);
-            if (result < 0 || errorInfo is null) return $"RoGetRestrictedErrorInfo=0x{result:X8}; no restricted error details";
+            var result = GetRestrictedErrorInfo(out var errorInfo);
+            if (result < 0 || errorInfo is null) return $"GetRestrictedErrorInfo=0x{result:X8}; no restricted error details";
             var detailsResult = errorInfo.GetErrorDetails(out var description, out var error, out var restrictedDescription, out var capabilitySid);
             var referenceResult = errorInfo.GetReference(out var reference);
             return $"restrictedInfo=0x{result:X8}, details=0x{detailsResult:X8}, error=0x{error:X8}, description={description}, restrictedDescription={restrictedDescription}, capabilitySid={capabilitySid}, referenceResult=0x{referenceResult:X8}, reference={reference}";
@@ -72,8 +72,8 @@ public partial class App : Application
         }
     }
 
-    [DllImport("combase.dll", PreserveSig = true)]
-    private static extern int RoGetRestrictedErrorInfo(out IRestrictedErrorInfo? errorInfo);
+    [DllImport("oleaut32.dll", EntryPoint = "GetRestrictedErrorInfo", PreserveSig = true)]
+    private static extern int GetRestrictedErrorInfo(out IRestrictedErrorInfo? errorInfo);
 
     [ComImport]
     [Guid("82BA7092-4C88-427D-A7BC-16DD93FEB67E")]
