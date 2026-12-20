@@ -106,11 +106,20 @@ jobs:
           $ErrorActionPreference = "Continue"
           $PSNativeCommandUseErrorActionPreference = $false
           $app = Join-Path $env:BDM_PACKAGE "app"
+          $edgeCandidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"),
+            (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe")
+          )
+          $edgeBrowser = $edgeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $edgeBrowser) { throw "A real Microsoft Edge executable was not found on the Windows runner." }
           $arguments = @(
             "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
             "--configuration", "Release", "--runtime", "win-x64", "--",
             "--aria2-path", (Join-Path $app "aria2\\aria2c.exe"),
             "--sftp-server-path", "windows/BIDM.FunctionalChecks/sftp-test-server.py",
+            "--edge-browser-path", $edgeBrowser,
+            "--edge-extension-path", (Join-Path $app "extensions\edge"),
+            "--real-edge-harness-path", "browser-extension/test-real-edge.mjs",
             "--desktop-path", (Join-Path $app "BDM.exe"),
             "--browser-host-path", (Join-Path $app "native-host\BDM.BrowserHost.exe"),
             "--edge-background-path", (Join-Path $app "extensions\edge\background.js"),
@@ -138,11 +147,20 @@ jobs:
         shell: pwsh
         run: |
           $app = Join-Path $env:BDM_PACKAGE "app"
+          $edgeCandidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} "Microsoft\Edge\Application\msedge.exe"),
+            (Join-Path $env:ProgramFiles "Microsoft\Edge\Application\msedge.exe")
+          )
+          $edgeBrowser = $edgeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $edgeBrowser) { throw "A real Microsoft Edge executable was not found on the Windows runner." }
           $arguments = @(
             "run", "--project", "windows/BIDM.FunctionalChecks/BIDM.FunctionalChecks.csproj",
             "--configuration", "Release", "--runtime", "win-x64", "--",
             "--aria2-path", (Join-Path $app "aria2\\aria2c.exe"),
             "--sftp-server-path", "windows/BIDM.FunctionalChecks/sftp-test-server.py",
+            "--edge-browser-path", $edgeBrowser,
+            "--edge-extension-path", (Join-Path $app "extensions\edge"),
+            "--real-edge-harness-path", "browser-extension/test-real-edge.mjs",
             "--desktop-path", (Join-Path $app "BDM.exe"),
             "--browser-host-path", (Join-Path $app "native-host\\BDM.BrowserHost.exe"),
             "--edge-background-path", (Join-Path $app "extensions\\edge\\background.js"),

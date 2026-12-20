@@ -32,6 +32,9 @@ internal static class Program
             var browserHostPath = ReadArgument(args, "--browser-host-path");
             var extensionBackgroundPath = ReadArgument(args, "--edge-background-path");
             var extensionHarnessPath = ReadArgument(args, "--extension-harness-path");
+            var edgeBrowserPath = ReadArgument(args, "--edge-browser-path");
+            var edgeExtensionPath = ReadArgument(args, "--edge-extension-path");
+            var realEdgeHarnessPath = ReadArgument(args, "--real-edge-harness-path");
             if (!string.IsNullOrWhiteSpace(desktopPath) && !string.IsNullOrWhiteSpace(browserHostPath) &&
                 !string.IsNullOrWhiteSpace(extensionBackgroundPath) && !string.IsNullOrWhiteSpace(extensionHarnessPath))
             {
@@ -39,6 +42,11 @@ internal static class Program
                     await TestPublishedBrowserFlowAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
                 else
                     await TestPackagedBrowserBridgeAsync(desktopPath, browserHostPath, extensionBackgroundPath, extensionHarnessPath);
+
+                if (!string.IsNullOrWhiteSpace(edgeBrowserPath) && !string.IsNullOrWhiteSpace(edgeExtensionPath) && !string.IsNullOrWhiteSpace(realEdgeHarnessPath))
+                    await TestRealEdgeBrowserFlowAsync(edgeBrowserPath, edgeExtensionPath, browserHostPath, realEdgeHarnessPath);
+                else
+                    Console.WriteLine("Real Microsoft Edge/native-messaging check skipped (Edge paths were not supplied).");
             }
             else
                 Console.WriteLine("Packaged browser bridge check skipped (package paths not supplied).");
@@ -452,6 +460,83 @@ internal static class Program
                 Assert(result.RootElement.GetProperty("ok").GetBoolean(), "extension request reached the BDM named pipe");
             Assert(receivedUrl == "https://example.invalid/bdm-bridge-check.bin", "the original URL arrives unchanged at the BDM bridge");
             Console.WriteLine("Packaged Edge extension worker → Native Messaging host → BDM named-pipe request/acknowledgment passed.");
+        }
+        finally
+        {
+            if (node is { HasExited: false })
+            {
+                try { node.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                try { await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException) { }
+            }
+            try { Directory.Delete(root, recursive: true); }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    private static async Task TestRealEdgeBrowserFlowAsync(string edgeBrowserPath, string edgeExtensionPath, string browserHostPath, string harnessPath)
+    {
+        edgeBrowserPath = Path.GetFullPath(edgeBrowserPath);
+        edgeExtensionPath = Path.GetFullPath(edgeExtensionPath);
+        browserHostPath = Path.GetFullPath(browserHostPath);
+        harnessPath = Path.GetFullPath(harnessPath);
+        Assert(File.Exists(edgeBrowserPath), $"Microsoft Edge executable exists: {edgeBrowserPath}");
+        Assert(Directory.Exists(edgeExtensionPath), $"Published Edge extension directory exists: {edgeExtensionPath}");
+        Assert(File.Exists(browserHostPath), $"Published Native Messaging host exists: {browserHostPath}");
+        Assert(File.Exists(harnessPath), $"Real Edge integration harness exists: {harnessPath}");
+
+        var root = Path.Combine(Path.GetTempPath(), "BDM.RealEdgeFlow", Guid.NewGuid().ToString("N"));
+        var profile = Path.Combine(root, "profile");
+        var manifest = Path.Combine(root, "native-host.json");
+        const string testUrl = "https://example.invalid/real-edge-native-message.bin";
+        string? receivedUrl = null;
+        await using var bridge = new BrowserMessageServer((request, _) =>
+        {
+            var valid = request.Version == 1 && request.Type == "add-downloads" && request.Urls.Count == 1;
+            if (valid && request.Source == "toolbar") receivedUrl = request.Urls[0];
+            return Task.FromResult(new BrowserBridgeReply("accepted", valid, "real Edge request received by the BDM pipe"));
+        });
+        bridge.Start();
+        var readiness = await SendBrowserRequestAsync(new BrowserBridgeRequest(1, "add-downloads", "readiness", ["https://example.invalid/edge-ready"]));
+        Assert(readiness.Accepted, "the fake BDM named pipe is ready before Edge launches");
+
+        Process? node = null;
+        try
+        {
+            Directory.CreateDirectory(profile);
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = "node",
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            startInfo.ArgumentList.Add(harnessPath);
+            startInfo.ArgumentList.Add(edgeBrowserPath);
+            startInfo.ArgumentList.Add(edgeExtensionPath);
+            startInfo.ArgumentList.Add(browserHostPath);
+            startInfo.ArgumentList.Add(profile);
+            startInfo.ArgumentList.Add(manifest);
+            node = Process.Start(startInfo) ?? throw new InvalidOperationException("Could not start the real Edge integration harness.");
+            var stdoutTask = node.StandardOutput.ReadToEndAsync();
+            var stderrTask = node.StandardError.ReadToEndAsync();
+            try { await node.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90)); }
+            catch (TimeoutException)
+            {
+                try { node.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                throw new TimeoutException("The real Edge extension → Native Messaging host → BDM named-pipe flow timed out.");
+            }
+
+            var output = await stdoutTask;
+            var errorOutput = await stderrTask;
+            Assert(node.ExitCode == 0, $"real Microsoft Edge Native Messaging flow succeeded: {errorOutput} {output}");
+            Assert(receivedUrl == testUrl, "the real Edge extension passed the requested URL unchanged through the native host to the BDM pipe");
+            using (var result = JsonDocument.Parse(output))
+                Assert(result.RootElement.GetProperty("ok").GetBoolean(), "Edge reported an accepted Native Messaging response");
+            Console.WriteLine("Real Microsoft Edge unpacked extension → Native Messaging host → BDM named-pipe acknowledgment passed.");
         }
         finally
         {
