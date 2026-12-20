@@ -26,6 +26,13 @@ function Find-ById([string]$automationId) {
     return $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
 }
 
+function Find-ByName([string]$name) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty,
+        $name)
+    return $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
 function Wait-For([scriptblock]$predicate, [string]$message, [int]$timeoutSeconds = 15) {
     $deadline = [DateTime]::UtcNow.AddSeconds($timeoutSeconds)
     while ([DateTime]::UtcNow -lt $deadline) {
@@ -139,7 +146,8 @@ $null = Wait-For { (Require-Element 'Bdm.PausedSummary').Current.Name -match '^0
 # Search should filter the visible list and expose the empty-result state, then recover.
 $search = Require-Element 'Bdm.Search'
 $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('no-such-bdm-download')
-$null = Wait-For { (Require-Element 'Bdm.EmptyTitle').Current.Name -eq 'Aucun résultat' } 'Search did not show its empty-result state.'
+$null = Wait-For { -not (Find-DownloadItem) } 'Search did not filter the visible download list.'
+$null = Wait-For { Find-ByName 'Aucun résultat' } 'Search did not show its empty-result state.'
 Save-WindowScreenshot '05-search-empty.png'
 $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('')
 $null = Wait-For { Find-DownloadItem } 'The download did not return after clearing search.'
