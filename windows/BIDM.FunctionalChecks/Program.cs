@@ -265,7 +265,8 @@ internal static class Program
                 if (ftpItem?.Status == "Terminé") break;
                 await Task.Delay(100);
             }
-            Assert(ftpItem?.Status == "Terminé", "real aria2 FTP transfer reaches the completed state");
+            var ftpDiagnostics = string.Join(", ", service.Items.Select(candidate => candidate.Name + "[" + candidate.Source + "]=" + candidate.Status + ":" + candidate.Progress + "%:" + candidate.TargetPath + ":" + candidate.ErrorMessage));
+            Assert(ftpItem?.Status == "Terminé", $"real aria2 FTP transfer reaches the completed state; current tasks: {ftpDiagnostics}");
             Assert((await File.ReadAllBytesAsync(ftpItem!.TargetPath)).SequenceEqual(expected), "FTP transfer bytes match the local FTP server payload");
 
             var torrentDirectory = Path.Combine(downloadDirectory, "torrent");
