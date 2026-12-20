@@ -1,6 +1,6 @@
 using Microsoft.UI.Xaml;
 
-namespace BDM.WinUIProbe;
+namespace BDM.Desktop;
 
 public partial class App : Application
 {

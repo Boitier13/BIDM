@@ -1,5 +1,5 @@
 <Window
-    x:Class="BDM.WinUIProbe.MainWindow"
+    x:Class="BDM.Desktop.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="BDM WinUI Runtime Probe">

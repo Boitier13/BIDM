@@ -1,7 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 
-namespace BDM.WinUIProbe;
+namespace BDM.Desktop;
 
 public sealed partial class MainWindow : Window
 {
