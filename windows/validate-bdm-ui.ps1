@@ -124,9 +124,13 @@ function Select-Download([string]$listId = 'Bdm.DownloadList') {
 
 if ($TorrentDialogOnly) {
     if ([string]::IsNullOrWhiteSpace($TorrentPath)) { throw 'TorrentDialogOnly requires TorrentPath.' }
+    Write-Output 'UIA: opening the torrent download dialog.'
     Click-Element 'Bdm.Torrent'
+    Write-Output 'UIA: waiting for the local-file action.'
     $chooseTorrent = Wait-For { Find-ById 'SecondaryButton' } 'The torrent dialog did not expose its local-file action.'
+    Write-Output 'UIA: invoking the local-file action.'
     $chooseTorrent.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Write-Output 'UIA: waiting for both torrent files to appear.'
     $firstTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.1' } 'Torrent selection dialog did not show the first file.'
     $secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'
     $firstToggle = $firstTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
@@ -137,7 +141,9 @@ if ($TorrentDialogOnly) {
     }
     $summary = Wait-For { Find-ById 'Bdm.TorrentSelectionSummary' } 'Torrent selection dialog did not expose the selected-size summary.'
     if ($summary.Current.Name -notmatch '2 fichier') { throw "Initial torrent summary is unexpected: '$($summary.Current.Name)'." }
+    Write-Output 'UIA: capturing the default torrent selection.'
     Save-WindowScreenshot '07-torrent-file-selection.png'
+    Write-Output 'UIA: toggling the first torrent file off and validating the updated summary.'
     $firstToggle.Toggle()
     $null = Wait-For {
         $currentFirst = Find-ById 'Bdm.TorrentFile.1'

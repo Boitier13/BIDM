@@ -911,7 +911,9 @@ internal static class Program
         {
             if (process.HasExited)
             {
-                Assert(process.ExitCode == 0, $"Windows UI Automation exited with code {process.ExitCode}.");
+                var failurePath = Path.Combine(outputDirectory, "uia-error.txt");
+                var failureDetails = File.Exists(failurePath) ? $" Details: {File.ReadAllText(failurePath)}" : string.Empty;
+                Assert(process.ExitCode == 0, $"Windows UI Automation exited with code {process.ExitCode}.{failureDetails}");
                 Assert(AllUiScreenshotsExist(), "Windows UI Automation exited successfully and produced every required screenshot.");
                 Console.WriteLine($"PASS: BDM visual UIA journey completed (restored={afterRestore}); captured {expectedScreenshots.Length} screenshot(s).");
                 return;
