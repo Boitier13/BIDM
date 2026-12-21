@@ -150,7 +150,7 @@ internal static class Program
         {
             if (desktop is { HasExited: false })
             {
-                try { desktop.Kill(entireProcessTree: true); }
+                try { desktop.Kill(); }
                 catch (InvalidOperationException) { }
                 try { await desktop.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
                 catch (TimeoutException) { }

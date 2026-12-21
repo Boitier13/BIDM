@@ -157,6 +157,8 @@ if ($TorrentDialogOnly) {
         $secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'
     }
     catch {
+        try { Save-WindowScreenshot '07-torrent-selection-error.png' }
+        catch { Write-Output "UIA: error screenshot could not be captured: $($_.Exception.Message)" }
         $snapshot = Get-TorrentDialogAutomationSnapshot
         throw "$($_.Exception.Message) UI Automation snapshot:`n$snapshot"
     }
