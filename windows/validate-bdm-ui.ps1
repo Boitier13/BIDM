@@ -122,6 +122,27 @@ function Select-Download([string]$listId = 'Bdm.DownloadList') {
     return $download
 }
 
+function Get-TorrentDialogAutomationSnapshot {
+    $elements = [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
+        [System.Windows.Automation.TreeScope]::Descendants,
+        [System.Windows.Automation.Condition]::TrueCondition)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    foreach ($element in $elements) {
+        try {
+            $id = $element.Current.AutomationId
+            $name = $element.Current.Name
+            $type = $element.Current.ControlType.ProgrammaticName
+            if ($id -like '*Torrent*' -or $name -like '*torrent*' -or $name -like '*fichier*' -or $type -like '*CheckBox*') {
+                $lines.Add("type=$type; id='$id'; name='$name'")
+            }
+        }
+        catch { }
+        if ($lines.Count -ge 80) { break }
+    }
+    if ($lines.Count -eq 0) { return 'No torrent-related controls or checkboxes were exposed by UI Automation.' }
+    return $lines -join [Environment]::NewLine
+}
+
 if ($TorrentDialogOnly) {
     if ([string]::IsNullOrWhiteSpace($TorrentPath)) { throw 'TorrentDialogOnly requires TorrentPath.' }
     Write-Output 'UIA: opening the torrent download dialog.'
@@ -131,8 +152,14 @@ if ($TorrentDialogOnly) {
     Write-Output 'UIA: invoking the local-file action.'
     $chooseTorrent.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
     Write-Output 'UIA: waiting for both torrent files to appear.'
-    $firstTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.1' } 'Torrent selection dialog did not show the first file.'
-    $secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'
+    try {
+        $firstTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.1' } 'Torrent selection dialog did not show the first file.'
+        $secondTorrentFile = Wait-For { Find-ById 'Bdm.TorrentFile.2' } 'Torrent selection dialog did not show the second file.'
+    }
+    catch {
+        $snapshot = Get-TorrentDialogAutomationSnapshot
+        throw "$($_.Exception.Message) UI Automation snapshot:`n$snapshot"
+    }
     $firstToggle = $firstTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     $secondToggle = $secondTorrentFile.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     if ($firstToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On -or

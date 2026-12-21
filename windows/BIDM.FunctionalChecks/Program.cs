@@ -148,7 +148,13 @@ internal static class Program
         }
         finally
         {
-            await StopPublishedDesktopAsync(desktopPath);
+            if (desktop is { HasExited: false })
+            {
+                try { desktop.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                try { await desktop.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+                catch (TimeoutException) { }
+            }
             desktop?.Dispose();
             try { Directory.Delete(root, recursive: true); }
             catch (DirectoryNotFoundException) { }
